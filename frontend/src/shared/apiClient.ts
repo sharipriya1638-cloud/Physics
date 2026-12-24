@@ -18,7 +18,9 @@ export interface PlatformApiClientConfig {
  * Designed for reuse across Web, PWA, React Native (Expo), and Desktop (Electron/Tauri).
  */
 export function createPhysicsArenaClient(config: PlatformApiClientConfig = {}) {
-  const baseUrl = (config.baseUrl ?? '').replace(/\/+$/, '');
+  const baseUrl = (config.baseUrl ?? '')
+    .replace(/\/+$/, '')
+    .replace(/\/(?:api\/v1|api)$/i, '');
   const platform = config.platform ?? 'web';
   let token: string | null = null;
 
@@ -69,6 +71,7 @@ export function createPhysicsArenaClient(config: PlatformApiClientConfig = {}) {
   return {
     setToken,
     getToken,
+    resolveUrl: toV1Url,
     request,
     login: (userCode: string, password: string) =>
       request<{ token: string; user: AuthUser }>('/api/v1/auth/login', {

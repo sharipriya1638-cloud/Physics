@@ -1,11 +1,14 @@
 import { createPhysicsArenaClient } from '../shared/apiClient';
 
+const API_URL = import.meta.env.VITE_API_URL || '';
+
 const isStandalonePwa =
   typeof window !== 'undefined' &&
   (window.matchMedia('(display-mode: standalone)').matches ||
     (window.navigator as unknown as { standalone?: boolean }).standalone === true);
 
 export const sharedApiClient = createPhysicsArenaClient({
+  baseUrl: API_URL,
   platform: isStandalonePwa ? 'pwa' : 'web',
 });
 
@@ -30,10 +33,7 @@ export async function downloadAuthenticatedFile(url: string, filename: string): 
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  const normalizedUrl =
-    url.startsWith('/api/') && !url.startsWith('/api/v1/')
-      ? `/api/v1/${url.slice('/api/'.length)}`
-      : url;
+  const normalizedUrl = sharedApiClient.resolveUrl(url);
   const res = await fetch(normalizedUrl, { headers });
   if (!res.ok) {
     throw new Error(`Export failed (${res.status})`);
