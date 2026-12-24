@@ -235,7 +235,7 @@ test('empty database setup requires the configured passcode and creates one admi
   });
   assert.equal(duplicateYear.status, 409);
 
-  const createUnit = await fetch(`${baseUrl}/api/admin/units`, {
+  const createUnit = await fetch(`${baseUrl}/api/v1/admin/units`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${response.token}`,
@@ -255,6 +255,84 @@ test('empty database setup requires the configured passcode and creates one admi
     db.prepare('SELECT name FROM physics_units WHERE id = ?').get(unitResponse.id)?.name,
     'Waves and Oscillations'
   );
+  const refreshedAcademics = await fetch(`${baseUrl}/api/v1/academics/overview`, {
+    headers: { Authorization: `Bearer ${response.token}` },
+  });
+  assert.equal(refreshedAcademics.status, 200);
+  const refreshedAcademicsBody = (await refreshedAcademics.json()) as {
+    units: Array<{ id: number; academicYearId: number; name: string; unitNumber: number }>;
+  };
+  assert.deepEqual(
+    refreshedAcademicsBody.units.find((unit) => unit.id === unitResponse.id),
+    {
+      id: unitResponse.id,
+      academicYearId: yearResponse.id,
+      unitNumber: 1,
+      name: 'Waves and Oscillations',
+      description: 'Unit description',
+      syllabus: 'Unit syllabus',
+      learningMaterials: [],
+      isHidden: false,
+      questionCount: 0,
+      videoCount: 0,
+    }
+  );
+
+  const autoCreateUnit = await fetch(`${baseUrl}/api/v1/admin/units`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${response.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ academicYearId: yearResponse.id, name: 'Automatically Numbered Unit' }),
+  });
+  assert.equal(autoCreateUnit.status, 201);
+  const autoUnitResponse = (await autoCreateUnit.json()) as { id: number; unitNumber: number };
+  assert.equal(autoUnitResponse.unitNumber, 2);
+  assert.equal(
+    db.prepare('SELECT unit_number FROM physics_units WHERE id = ?').get(autoUnitResponse.id)?.unit_number,
+    2
+  );
+
+  for (const unitNumber of [3, 4, 5]) {
+    const fillUnit = await fetch(`${baseUrl}/api/v1/admin/units`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${response.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ academicYearId: yearResponse.id, unitNumber, name: `Unit ${unitNumber}` }),
+    });
+    assert.equal(fillUnit.status, 201);
+  }
+  const sixthUnit = await fetch(`${baseUrl}/api/v1/admin/units`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${response.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ academicYearId: yearResponse.id, name: 'Unit Six' }),
+  });
+  assert.equal(sixthUnit.status, 201);
+  const sixthUnitResponse = (await sixthUnit.json()) as { id: number; unitNumber: number };
+  assert.equal(sixthUnitResponse.unitNumber, 6);
+  assert.equal(
+    db.prepare('SELECT unit_number FROM physics_units WHERE id = ?').get(sixthUnitResponse.id)?.unit_number,
+    6
+  );
+  const refreshedAfterSixthUnit = await fetch(`${baseUrl}/api/v1/academics/overview`, {
+    headers: { Authorization: `Bearer ${response.token}` },
+  });
+  assert.equal(refreshedAfterSixthUnit.status, 200);
+  const refreshedAfterSixthUnitBody = (await refreshedAfterSixthUnit.json()) as {
+    units: Array<{ id: number; unitNumber: number; name: string }>;
+  };
+  const savedSixthUnits = refreshedAfterSixthUnitBody.units.filter(
+    (unit) => unit.id === sixthUnitResponse.id
+  );
+  assert.equal(savedSixthUnits.length, 1);
+  assert.equal(savedSixthUnits[0].unitNumber, 6);
+  assert.equal(savedSixthUnits[0].name, 'Unit Six');
 
   const duplicateUnit = await fetch(`${baseUrl}/api/admin/units`, {
     method: 'POST',
@@ -272,7 +350,7 @@ test('empty database setup requires the configured passcode and creates one admi
       Authorization: `Bearer ${response.token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ academicYearId: yearResponse.id, unitNumber: 6, name: 'Invalid Unit' }),
+    body: JSON.stringify({ academicYearId: yearResponse.id,     unitNumber: 0, name: 'Invalid Unit' }),
   });
   assert.equal(invalidUnitNumber.status, 400);
 

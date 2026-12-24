@@ -2527,7 +2527,7 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
   });
 
   app.post('/api/admin/units', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
-    const body = req.body as {
+    const body = (req.body ?? {}) as {
       academicYearId?: unknown;
       unitNumber?: unknown;
       name?: unknown;
@@ -2535,53 +2535,78 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       syllabus?: unknown;
     };
     const academicYearId = Number(body.academicYearId);
-    const unitNumber = Number(body.unitNumber);
+    const requestedUnitNumber =
+      body.unitNumber === undefined || body.unitNumber === null || body.unitNumber === ''
+        ? undefined
+        : Number(body.unitNumber);
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const description = typeof body.description === 'string' ? body.description.trim() : '';
     const syllabus = typeof body.syllabus === 'string' ? body.syllabus.trim() : '';
     if (
       !Number.isInteger(academicYearId) ||
       academicYearId <= 0 ||
-      !Number.isInteger(unitNumber) ||
-      unitNumber < 1 ||
-      unitNumber > 5 ||
+      (requestedUnitNumber !== undefined &&
+        (!Number.isSafeInteger(requestedUnitNumber) || requestedUnitNumber < 1)) ||
       !name ||
       name.length > 120 ||
       description.length > 500 ||
       syllabus.length > 4000
     ) {
-      res.status(400).json({ error: 'Enter a valid academic year, unit number (1–5), and unit name.' });
+      res.status(400).json({ error: 'Enter a valid academic year, positive unit number, and unit name.' });
       return;
     }
     if (!db.prepare('SELECT 1 FROM academic_years WHERE id = ?').get(academicYearId)) {
       res.status(400).json({ error: 'The selected academic year does not exist.' });
       return;
     }
-    if (
-      db
-        .prepare('SELECT 1 FROM physics_units WHERE academic_year_id = ? AND unit_number = ?')
-        .get(academicYearId, unitNumber)
-    ) {
-      res.status(409).json({ error: `Unit ${unitNumber} already exists for this academic year.` });
-      return;
-    }
+    db.exec('BEGIN IMMEDIATE;');
+    let transactionStarted = true;
+    try {
+      const next = db
+        .prepare(
+          'SELECT COALESCE(MAX(unit_number), 0) + 1 AS unit_number FROM physics_units WHERE academic_year_id = ?'
+        )
+        .get(academicYearId) as { unit_number: number };
+      const unitNumber = requestedUnitNumber ?? Number(next.unit_number);
+      if (!Number.isSafeInteger(unitNumber) || unitNumber < 1) {
+        db.exec('ROLLBACK;');
+        transactionStarted = false;
+        res.status(409).json({ error: 'A valid unit number could not be generated for this academic year.' });
+        return;
+      }
+      if (
+        db
+          .prepare('SELECT 1 FROM physics_units WHERE academic_year_id = ? AND unit_number = ?')
+          .get(academicYearId, unitNumber)
+      ) {
+        db.exec('ROLLBACK;');
+        transactionStarted = false;
+        res.status(409).json({ error: `Unit ${unitNumber} already exists for this academic year.` });
+        return;
+      }
 
-    const result = db
-      .prepare(
-        `INSERT INTO physics_units (academic_year_id, unit_number, name, description, syllabus)
-         VALUES (?, ?, ?, ?, ?)`
-      )
-      .run(academicYearId, unitNumber, name, description, syllabus);
-    const id = Number(result.lastInsertRowid);
-    writeAuditLog(db, {
-      userId: req.authUser!.id,
-      action: 'PHYSICS_UNIT_CREATED',
-      entityType: 'physics_unit',
-      entityId: id,
-      details: `Created Unit ${unitNumber}: ${name}`,
-      ipAddress: req.ip,
-    });
-    res.status(201).json({ ok: true, id, academicYearId, unitNumber, name, description, syllabus });
+      const result = db
+        .prepare(
+          `INSERT INTO physics_units (academic_year_id, unit_number, name, description, syllabus)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+        .run(academicYearId, unitNumber, name, description, syllabus);
+      const id = Number(result.lastInsertRowid);
+      writeAuditLog(db, {
+        userId: req.authUser!.id,
+        action: 'PHYSICS_UNIT_CREATED',
+        entityType: 'physics_unit',
+        entityId: id,
+        details: `Created Unit ${unitNumber}: ${name}`,
+        ipAddress: req.ip,
+      });
+      db.exec('COMMIT;');
+      transactionStarted = false;
+      res.status(201).json({ ok: true, id, academicYearId, unitNumber, name, description, syllabus });
+    } catch (error) {
+      if (transactionStarted) db.exec('ROLLBACK;');
+      throw error;
+    }
   });
 
   app.put('/api/admin/years/:id', requireAuth, requireRole(['admin']), (req, res) => {
@@ -2593,62 +2618,6 @@ export function registerRoutes(app: Express, db: DatabaseSync): void {
       id
     );
     res.json({ ok: true });
-  });
-
-  app.post('/api/admin/units', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
-    const body = (req.body ?? {}) as { name?: unknown; academicYearId?: unknown };
-    if (typeof body.name !== 'string' || !body.name.trim()) {
-      res.status(400).json({ error: 'Unit name is required.' });
-      return;
-    }
-
-    const academicYearId = Number(body.academicYearId);
-    if (!Number.isSafeInteger(academicYearId)) {
-      res.status(400).json({ error: 'Select a valid academic year.' });
-      return;
-    }
-    const year = db
-      .prepare('SELECT id, name FROM academic_years WHERE id = ?')
-      .get(academicYearId) as { id: number; name: string } | undefined;
-    if (!year) {
-      res.status(400).json({ error: 'Select a valid academic year.' });
-      return;
-    }
-
-    db.exec('BEGIN IMMEDIATE;');
-    let transactionStarted = true;
-    try {
-      const next = db
-        .prepare(
-          'SELECT COALESCE(MAX(unit_number), 0) + 1 AS unit_number FROM physics_units WHERE academic_year_id = ?'
-        )
-        .get(year.id) as { unit_number: number };
-      const unitNumber = Number(next.unit_number);
-      const result = db
-        .prepare(
-          `INSERT INTO physics_units (
-            academic_year_id, unit_number, name, description, syllabus, learning_materials_json
-          ) VALUES (?, ?, ?, '', '', '[]')`
-        )
-        .run(year.id, unitNumber, body.name.trim());
-      const id = Number(result.lastInsertRowid);
-      writeAuditLog(db, {
-        userId: req.authUser!.id,
-        action: 'UNIT_CREATED',
-        entityType: 'physics_unit',
-        entityId: id,
-        details: `Created Unit ${unitNumber}: ${body.name.trim()} for ${year.name}`,
-        ipAddress: req.ip,
-      });
-      db.exec('COMMIT;');
-      transactionStarted = false;
-      res.status(201).json({ ok: true, id, unitNumber, academicYearName: year.name });
-    } catch (error) {
-      if (transactionStarted) {
-        db.exec('ROLLBACK;');
-      }
-      throw error;
-    }
   });
 
   app.put('/api/admin/units/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {

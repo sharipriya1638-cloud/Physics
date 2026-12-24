@@ -91,7 +91,7 @@ interface AdminPortalProps {
   units: PhysicsUnit[];
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
-  onRefreshAcademics: () => void;
+  onRefreshAcademics: () => Promise<void>;
 }
 
 export function AdminPortal({
@@ -145,10 +145,10 @@ export function AdminPortal({
 
   // Unit editor
   const [newUnitYearId, setNewUnitYearId] = useState<number>(years[0]?.id ?? 0);
-  const [newUnitNumber, setNewUnitNumber] = useState(1);
   const [newUnitName, setNewUnitName] = useState('');
   const [newUnitDescription, setNewUnitDescription] = useState('');
   const [newUnitSyllabus, setNewUnitSyllabus] = useState('');
+  const [isCreatingUnit, setIsCreatingUnit] = useState(false);
   const [showUnitForm, setShowUnitForm] = useState(false);
   const [editingUnit, setEditingUnit] = useState<PhysicsUnit | null>(null);
   const [unitNameInput, setUnitNameInput] = useState('');
@@ -157,10 +157,6 @@ export function AdminPortal({
   const [unitSylInput, setUnitSylInput] = useState('');
   const [unitListView, setUnitListView] = useState<'visible' | 'hidden'>('visible');
   const [unitVisibilityOverrides, setUnitVisibilityOverrides] = useState<Record<number, boolean>>({});
-  const availableUnitNumbers = [1, 2, 3, 4, 5].filter(
-    (number) =>
-      !units.some((unit) => unit.academicYearId === newUnitYearId && unit.unitNumber === number)
-  );
 
   // Videos
   const [videos, setVideos] = useState<Array<Record<string, unknown>>>([]);
@@ -256,7 +252,6 @@ export function AdminPortal({
   useEffect(() => {
     if (years.length > 0 && !years.some((year) => year.id === newUnitYearId)) {
       setNewUnitYearId(years[0].id);
-      setNewUnitNumber(1);
     }
   }, [years, newUnitYearId]);
 
@@ -414,23 +409,24 @@ export function AdminPortal({
 
   const handleCreateUnit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!availableUnitNumbers.includes(newUnitNumber)) {
-      setStatusNotice('This academic year already has all five physics units.');
+    if (isCreatingUnit) return;
+    const unitName = newUnitName.trim();
+    if (!unitName) {
+      setStatusNotice('Enter a unit name before saving.');
       return;
     }
-
+    setIsCreatingUnit(true);
     try {
-      await apiRequest('/api/admin/units', {
+      const createdUnit = await apiRequest<{ unitNumber: number }>('/api/admin/units', {
         method: 'POST',
         body: JSON.stringify({
           academicYearId: newUnitYearId,
-          unitNumber: newUnitNumber,
-          name: newUnitName,
+          name: unitName,
           description: newUnitDescription,
           syllabus: newUnitSyllabus,
         }),
       });
-      setStatusNotice(`Created Unit ${newUnitNumber}: ${newUnitName}`);
+      setStatusNotice(`Created Unit ${createdUnit.unitNumber}: ${unitName}`);
       setNewUnitName('');
       setNewUnitDescription('');
       setNewUnitSyllabus('');
@@ -438,32 +434,14 @@ export function AdminPortal({
       await onRefreshAcademics();
     } catch (error) {
       setStatusNotice(error instanceof Error ? error.message : 'Unable to create physics unit.');
+    } finally {
+      setIsCreatingUnit(false);
     }
   };
 
   const handleClearUnitForm = () => {
-    const defaultYear =
-      years.find((year) =>
-        [1, 2, 3, 4, 5].some(
-          (number) =>
-            !units.some(
-              (unit) =>
-                unit.academicYearId === year.id &&
-                unit.unitNumber === number
-            )
-        )
-      );
-    const defaultYearId = defaultYear?.id ?? 0;
-    const defaultUnitNumber =
-      [1, 2, 3, 4, 5].find(
-        (number) =>
-          !units.some(
-            (unit) => unit.academicYearId === defaultYearId && unit.unitNumber === number
-          )
-      ) ?? 1;
-
+    const defaultYearId = years[0]?.id ?? 0;
     setNewUnitYearId(defaultYearId);
-    setNewUnitNumber(defaultUnitNumber);
     setNewUnitName('');
     setNewUnitDescription('');
     setNewUnitSyllabus('');
@@ -475,30 +453,8 @@ export function AdminPortal({
       return;
     }
 
-    const defaultYear =
-      years.find((year) =>
-        [1, 2, 3, 4, 5].some(
-          (number) =>
-            !units.some(
-              (unit) =>
-                unit.academicYearId === year.id &&
-                unit.unitNumber === number
-            )
-        )
-      );
-    const defaultYearId = defaultYear?.id ?? 0;
-    const defaultUnitNumber =
-      [1, 2, 3, 4, 5].find(
-        (number) =>
-          !units.some(
-            (unit) =>
-              unit.academicYearId === defaultYearId &&
-              unit.unitNumber === number
-          )
-      ) ?? 1;
-
+    const defaultYearId = years[0]?.id ?? 0;
     setNewUnitYearId(defaultYearId);
-    setNewUnitNumber(defaultUnitNumber);
     setNewUnitName('');
     setNewUnitDescription('');
     setNewUnitSyllabus('');
@@ -1047,7 +1003,6 @@ export function AdminPortal({
               <label className="space-y-1 text-xs">
                 <span>Unit name</span>
                 <input
-                  required
                   maxLength={120}
                   value={newUnitName}
                   onChange={(event) => setNewUnitName(event.target.value)}
@@ -1064,15 +1019,6 @@ export function AdminPortal({
                   onChange={(event) => {
                     const selectedYearId = Number(event.target.value);
                     setNewUnitYearId(selectedYearId);
-                    const nextAvailable = [1, 2, 3, 4, 5].find(
-                      (number) =>
-                        !units.some(
-                          (unit) =>
-                            unit.academicYearId === selectedYearId &&
-                            unit.unitNumber === number
-                        )
-                    );
-                    if (nextAvailable) setNewUnitNumber(nextAvailable);
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
                 >
@@ -1094,14 +1040,13 @@ export function AdminPortal({
                 <button
                   type="submit"
                   disabled={
+                    isCreatingUnit ||
                     years.length === 0 ||
-                    availableUnitNumbers.length === 0 ||
-                    newUnitYearId === 0 ||
-                    newUnitName.trim().length === 0
+                    newUnitYearId === 0
                   }
                   className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Save
+                  {isCreatingUnit ? 'Saving...' : 'Save'}
                 </button>
               </div>
               </form>
