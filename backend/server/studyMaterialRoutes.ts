@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { type Express } from 'express';
 import multer from 'multer';
-import type { DatabaseSync } from 'node:sqlite';
-import { createAuthMiddleware, requireRole, type AuthenticatedRequest } from './auth.ts';
+import type { AppDatabase, DbClient } from './db.ts';
 import { writeAuditLog } from './db.ts';
+import { asyncRoute, createAuthMiddleware, requireRole } from './auth.ts';
 import { extractQuestionsFromBuffer, validateUploadFile } from './docParser.ts';
 import type { ChallengeCategory, Difficulty } from '../../frontend/src/shared/types.ts';
 
@@ -56,17 +56,24 @@ function isQuestionDifficulty(value: unknown): value is Exclude<Difficulty, 'mix
   return value === 'easy' || value === 'medium' || value === 'difficult';
 }
 
-function validMaterialClassification(db: DatabaseSync, yearId: number, unitId: number | null): boolean {
-  if (!db.prepare('SELECT id FROM academic_years WHERE id = ?').get(yearId)) return false;
+async function validMaterialClassification(
+  db: DbClient,
+  yearId: number,
+  unitId: number | null
+): Promise<boolean> {
+  if (!(await db.queryOne('SELECT id FROM academic_years WHERE id = $1', [yearId]))) return false;
   if (unitId == null) return true;
   return Boolean(
-    db.prepare('SELECT id FROM physics_units WHERE id = ? AND academic_year_id = ?').get(unitId, yearId)
+    await db.queryOne(
+      'SELECT id FROM physics_units WHERE id = $1 AND academic_year_id = $2',
+      [unitId, yearId]
+    )
   );
 }
 
 export function registerStudyMaterialRoutes(
   app: Express,
-  db: DatabaseSync,
+  db: AppDatabase,
   requireAuth: ReturnType<typeof createAuthMiddleware>
 ): void {
   const materialSelect = `
@@ -75,24 +82,32 @@ export function registerStudyMaterialRoutes(
     JOIN academic_years ay ON ay.id = sm.academic_year_id
     LEFT JOIN physics_units pu ON pu.id = sm.unit_id`;
 
-  app.get('/api/admin/study-materials', requireAuth, requireAdmin, (req, res) => {
-    const status = String(req.query.status ?? '');
-    if (status && !['draft', 'published'].includes(status)) {
-      res.status(400).json({ error: 'Unsupported study material status.' });
-      return;
-    }
-    const rows = db
-      .prepare(`${materialSelect} ${status ? 'WHERE sm.status = ?' : ''} ORDER BY sm.updated_at DESC, sm.id DESC`)
-      .all(...(status ? [status] : [])) as MaterialRow[];
-    res.json({ materials: rows.map(mapMaterial) });
-  });
+  app.get(
+    '/api/admin/study-materials',
+    requireAuth,
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const status = String(req.query.status ?? '');
+      if (status && !['draft', 'published'].includes(status)) {
+        res.status(400).json({ error: 'Unsupported study material status.' });
+        return;
+      }
+      const rows = status
+        ? await db.query<MaterialRow>(
+            `${materialSelect} WHERE sm.status = $1 ORDER BY sm.updated_at DESC, sm.id DESC`,
+            [status]
+          )
+        : await db.query<MaterialRow>(`${materialSelect} ORDER BY sm.updated_at DESC, sm.id DESC`);
+      res.json({ materials: rows.map(mapMaterial) });
+    })
+  );
 
   app.post(
     '/api/admin/study-materials/upload',
     requireAuth,
     requireAdmin,
     upload.single('file'),
-    async (req: AuthenticatedRequest, res) => {
+    asyncRoute(async (req, res) => {
       const file = req.file;
       if (!file) {
         res.status(400).json({ error: 'Choose a PDF, DOCX, spreadsheet, CSV, or text file to upload.' });
@@ -115,7 +130,7 @@ export function registerStudyMaterialRoutes(
         !Number.isInteger(academicYearId) ||
         academicYearId <= 0 ||
         unitId === undefined ||
-        !validMaterialClassification(db, academicYearId, unitId) ||
+        !(await validMaterialClassification(db, academicYearId, unitId)) ||
         !topic ||
         topic.length > 120 ||
         !title ||
@@ -154,14 +169,13 @@ export function registerStudyMaterialRoutes(
       }
 
       const filename = path.basename(file.originalname).replace(/[^\w .()-]/g, '_').slice(0, 180);
-      const result = db
-        .prepare(
-          `INSERT INTO study_materials (
-            academic_year_id, unit_id, semester, topic, title, summary, content,
-            source_filename, file_type, status, uploaded_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)`
-        )
-        .run(
+      const id = await db.insertReturningId(
+        `INSERT INTO study_materials (
+           academic_year_id, unit_id, semester, topic, title, summary, content,
+           source_filename, file_type, status, uploaded_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'draft', $10)
+         RETURNING id`,
+        [
           academicYearId,
           unitId,
           semester,
@@ -171,10 +185,10 @@ export function registerStudyMaterialRoutes(
           content,
           filename,
           validation.ext.slice(1),
-          req.authUser!.id
-        );
-      const id = Number(result.lastInsertRowid);
-      writeAuditLog(db, {
+          req.authUser!.id,
+        ]
+      );
+      await writeAuditLog(db, {
         userId: req.authUser!.id,
         action: 'STUDY_MATERIAL_UPLOADED',
         entityType: 'study_material',
@@ -182,107 +196,127 @@ export function registerStudyMaterialRoutes(
         details: `Uploaded ${filename} for ${topic}`,
         ipAddress: req.ip,
       });
-      const row = db.prepare(`${materialSelect} WHERE sm.id = ?`).get(id) as MaterialRow;
-      res.status(201).json({ material: mapMaterial(row), ocrNote: extracted.ocrNote ?? null });
-    }
+      const row = await db.queryOne<MaterialRow>(`${materialSelect} WHERE sm.id = $1`, [id]);
+      res.status(201).json({ material: mapMaterial(row!), ocrNote: extracted.ocrNote ?? null });
+    })
   );
 
-  app.put('/api/admin/study-materials/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
-    const id = Number(req.params.id);
-    const existing = db.prepare('SELECT id FROM study_materials WHERE id = ?').get(id);
-    if (!existing) {
-      res.status(404).json({ error: 'Study material not found.' });
-      return;
-    }
-    const body = req.body as Record<string, unknown>;
-    const academicYearId = Number(body.academicYearId);
-    const unitId = nullablePositiveInteger(body.unitId);
-    const semester = typeof body.semester === 'string' ? body.semester.trim() || null : null;
-    const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
-    const title = typeof body.title === 'string' ? body.title.trim() : '';
-    const summary = typeof body.summary === 'string' ? body.summary.trim() : '';
-    const content = typeof body.content === 'string' ? body.content.trim() : '';
-    if (
-      !Number.isInteger(academicYearId) ||
-      academicYearId <= 0 ||
-      unitId === undefined ||
-      !validMaterialClassification(db, academicYearId, unitId) ||
-      !topic ||
-      topic.length > 120 ||
-      !title ||
-      title.length > 180 ||
-      summary.length > 500 ||
-      !content ||
-      content.length > 150_000 ||
-      (semester !== null && semester.length > 80)
-    ) {
-      res.status(400).json({ error: 'Material content or classification is invalid.' });
-      return;
-    }
-    db.prepare(
-      `UPDATE study_materials
-       SET academic_year_id = ?, unit_id = ?, semester = ?, topic = ?, title = ?, summary = ?,
-           content = ?, status = 'draft', reviewed_by = NULL, reviewed_at = NULL,
-           updated_at = datetime('now')
-       WHERE id = ?`
-    ).run(academicYearId, unitId, semester, topic, title, summary, content, id);
-    writeAuditLog(db, {
-      userId: req.authUser!.id,
-      action: 'STUDY_MATERIAL_EDITED',
-      entityType: 'study_material',
-      entityId: id,
-      details: `Edited ${title}; returned to draft for review`,
-      ipAddress: req.ip,
-    });
-    const row = db.prepare(`${materialSelect} WHERE sm.id = ?`).get(id) as MaterialRow;
-    res.json({ material: mapMaterial(row) });
-  });
+  app.put(
+    '/api/admin/study-materials/:id',
+    requireAuth,
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const id = Number(req.params.id);
+      const existing = await db.queryOne('SELECT id FROM study_materials WHERE id = $1', [id]);
+      if (!existing) {
+        res.status(404).json({ error: 'Study material not found.' });
+        return;
+      }
+      const body = req.body as Record<string, unknown>;
+      const academicYearId = Number(body.academicYearId);
+      const unitId = nullablePositiveInteger(body.unitId);
+      const semester = typeof body.semester === 'string' ? body.semester.trim() || null : null;
+      const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const summary = typeof body.summary === 'string' ? body.summary.trim() : '';
+      const content = typeof body.content === 'string' ? body.content.trim() : '';
+      if (
+        !Number.isInteger(academicYearId) ||
+        academicYearId <= 0 ||
+        unitId === undefined ||
+        !(await validMaterialClassification(db, academicYearId, unitId)) ||
+        !topic ||
+        topic.length > 120 ||
+        !title ||
+        title.length > 180 ||
+        summary.length > 500 ||
+        !content ||
+        content.length > 150_000 ||
+        (semester !== null && semester.length > 80)
+      ) {
+        res.status(400).json({ error: 'Material content or classification is invalid.' });
+        return;
+      }
+      await db.execute(
+        `UPDATE study_materials
+         SET academic_year_id = $1, unit_id = $2, semester = $3, topic = $4, title = $5, summary = $6,
+             content = $7, status = 'draft', reviewed_by = NULL, reviewed_at = NULL,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $8`,
+        [academicYearId, unitId, semester, topic, title, summary, content, id]
+      );
+      await writeAuditLog(db, {
+        userId: req.authUser!.id,
+        action: 'STUDY_MATERIAL_EDITED',
+        entityType: 'study_material',
+        entityId: id,
+        details: `Edited ${title}; returned to draft for review`,
+        ipAddress: req.ip,
+      });
+      const row = await db.queryOne<MaterialRow>(`${materialSelect} WHERE sm.id = $1`, [id]);
+      res.json({ material: mapMaterial(row!) });
+    })
+  );
 
-  app.post('/api/admin/study-materials/:id/publish', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
-    const id = Number(req.params.id);
-    const row = db.prepare('SELECT title, status FROM study_materials WHERE id = ?').get(id) as
-      | { title: string; status: string }
-      | undefined;
-    if (!row) {
-      res.status(404).json({ error: 'Study material not found.' });
-      return;
-    }
-    db.prepare(
-      `UPDATE study_materials
-       SET status = 'published', reviewed_by = ?, reviewed_at = datetime('now'), updated_at = datetime('now')
-       WHERE id = ?`
-    ).run(req.authUser!.id, id);
-    writeAuditLog(db, {
-      userId: req.authUser!.id,
-      action: 'STUDY_MATERIAL_PUBLISHED',
-      entityType: 'study_material',
-      entityId: id,
-      details: `Published ${row.title}`,
-      ipAddress: req.ip,
-    });
-    res.json({ ok: true });
-  });
+  app.post(
+    '/api/admin/study-materials/:id/publish',
+    requireAuth,
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const id = Number(req.params.id);
+      const row = await db.queryOne<{ title: string; status: string }>(
+        'SELECT title, status FROM study_materials WHERE id = $1',
+        [id]
+      );
+      if (!row) {
+        res.status(404).json({ error: 'Study material not found.' });
+        return;
+      }
+      await db.execute(
+        `UPDATE study_materials
+         SET status = 'published', reviewed_by = $1, reviewed_at = CURRENT_TIMESTAMP,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2`,
+        [req.authUser!.id, id]
+      );
+      await writeAuditLog(db, {
+        userId: req.authUser!.id,
+        action: 'STUDY_MATERIAL_PUBLISHED',
+        entityType: 'study_material',
+        entityId: id,
+        details: `Published ${row.title}`,
+        ipAddress: req.ip,
+      });
+      res.json({ ok: true });
+    })
+  );
 
-  app.delete('/api/admin/study-materials/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
-    const id = Number(req.params.id);
-    const row = db.prepare('SELECT title FROM study_materials WHERE id = ?').get(id) as
-      | { title: string }
-      | undefined;
-    if (!row) {
-      res.status(404).json({ error: 'Study material not found.' });
-      return;
-    }
-    db.prepare('DELETE FROM study_materials WHERE id = ?').run(id);
-    writeAuditLog(db, {
-      userId: req.authUser!.id,
-      action: 'STUDY_MATERIAL_DELETED',
-      entityType: 'study_material',
-      entityId: id,
-      details: `Removed ${row.title}`,
-      ipAddress: req.ip,
-    });
-    res.json({ ok: true });
-  });
+  app.delete(
+    '/api/admin/study-materials/:id',
+    requireAuth,
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const id = Number(req.params.id);
+      const row = await db.queryOne<{ title: string }>(
+        'SELECT title FROM study_materials WHERE id = $1',
+        [id]
+      );
+      if (!row) {
+        res.status(404).json({ error: 'Study material not found.' });
+        return;
+      }
+      await db.execute('DELETE FROM study_materials WHERE id = $1', [id]);
+      await writeAuditLog(db, {
+        userId: req.authUser!.id,
+        action: 'STUDY_MATERIAL_DELETED',
+        entityType: 'study_material',
+        entityId: id,
+        details: `Removed ${row.title}`,
+        ipAddress: req.ip,
+      });
+      res.json({ ok: true });
+    })
+  );
 
   const questionDraftSelect = `
     SELECT qd.*, ay.name AS academic_year_name, pu.name AS unit_name
@@ -290,45 +324,52 @@ export function registerStudyMaterialRoutes(
     JOIN academic_years ay ON ay.id = qd.academic_year_id
     LEFT JOIN physics_units pu ON pu.id = qd.unit_id`;
 
-  app.get('/api/admin/question-import-drafts', requireAuth, requireAdmin, (req, res) => {
-    const status = String(req.query.status ?? 'draft');
-    if (!['draft', 'published', 'rejected'].includes(status)) {
-      res.status(400).json({ error: 'Unsupported imported question status.' });
-      return;
-    }
-    const rows = db
-      .prepare(`${questionDraftSelect} WHERE qd.status = ? ORDER BY qd.created_at, qd.id`)
-      .all(status) as Array<Record<string, unknown>>;
-    res.json({
-      drafts: rows.map((row) => ({
-        id: Number(row.id),
-        academicYearId: Number(row.academic_year_id),
-        academicYearName: String(row.academic_year_name),
-        unitId: row.unit_id == null ? null : Number(row.unit_id),
-        semester: row.semester == null ? null : String(row.semester),
-        topic: String(row.topic),
-        category: row.category as ChallengeCategory,
-        difficulty: row.difficulty == null ? null : (row.difficulty as Exclude<Difficulty, 'mixed'>),
-        prompt: String(row.prompt),
-        options: JSON.parse(String(row.options_json)) as string[],
-        correctAnswer: row.correct_answer == null ? null : String(row.correct_answer),
-        explanation: row.explanation == null ? null : String(row.explanation),
-        sourceFilename: String(row.source_filename),
-        status: String(row.status),
-        unitName: row.unit_name == null ? null : String(row.unit_name),
-      })),
-    });
-  });
+  app.get(
+    '/api/admin/question-import-drafts',
+    requireAuth,
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const status = String(req.query.status ?? 'draft');
+      if (!['draft', 'published', 'rejected'].includes(status)) {
+        res.status(400).json({ error: 'Unsupported imported question status.' });
+        return;
+      }
+      const rows = await db.query<Record<string, unknown>>(
+        `${questionDraftSelect} WHERE qd.status = $1 ORDER BY qd.created_at, qd.id`,
+        [status]
+      );
+      res.json({
+        drafts: rows.map((row) => ({
+          id: Number(row.id),
+          academicYearId: Number(row.academic_year_id),
+          academicYearName: String(row.academic_year_name),
+          unitId: row.unit_id == null ? null : Number(row.unit_id),
+          semester: row.semester == null ? null : String(row.semester),
+          topic: String(row.topic),
+          category: row.category as ChallengeCategory,
+          difficulty: row.difficulty == null ? null : (row.difficulty as Exclude<Difficulty, 'mixed'>),
+          prompt: String(row.prompt),
+          options: JSON.parse(String(row.options_json)) as string[],
+          correctAnswer: row.correct_answer == null ? null : String(row.correct_answer),
+          explanation: row.explanation == null ? null : String(row.explanation),
+          sourceFilename: String(row.source_filename),
+          status: String(row.status),
+          unitName: row.unit_name == null ? null : String(row.unit_name),
+        })),
+      });
+    })
+  );
 
   app.put(
     '/api/admin/question-import-drafts/:id',
     requireAuth,
     requireAdmin,
-    (req: AuthenticatedRequest, res) => {
+    asyncRoute(async (req, res) => {
       const id = Number(req.params.id);
-      const draft = db
-        .prepare(`SELECT * FROM question_import_drafts WHERE id = ? AND status = 'draft'`)
-        .get(id) as Record<string, unknown> | undefined;
+      const draft = await db.queryOne<Record<string, unknown>>(
+        `SELECT * FROM question_import_drafts WHERE id = $1 AND status = 'draft'`,
+        [id]
+      );
       if (!draft) {
         res.status(404).json({ error: 'Question import draft not found.' });
         return;
@@ -337,7 +378,9 @@ export function registerStudyMaterialRoutes(
       const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       const options = Array.isArray(body.options)
-        ? body.options.filter((option): option is string => typeof option === 'string').map((option) => option.trim())
+        ? body.options
+            .filter((option): option is string => typeof option === 'string')
+            .map((option) => option.trim())
         : [];
       const unitId = nullablePositiveInteger(body.unitId);
       const semester = typeof body.semester === 'string' ? body.semester.trim() || null : null;
@@ -348,9 +391,13 @@ export function registerStudyMaterialRoutes(
             ? body.difficulty
             : undefined;
       const correctAnswer =
-        typeof body.correctAnswer === 'string' && body.correctAnswer.trim() ? body.correctAnswer.trim() : null;
+        typeof body.correctAnswer === 'string' && body.correctAnswer.trim()
+          ? body.correctAnswer.trim()
+          : null;
       const explanation =
-        typeof body.explanation === 'string' && body.explanation.trim() ? body.explanation.trim() : null;
+        typeof body.explanation === 'string' && body.explanation.trim()
+          ? body.explanation.trim()
+          : null;
       const expectedOptionCount = draft.category === 'true_false' ? 2 : 4;
       if (
         !topic ||
@@ -361,7 +408,7 @@ export function registerStudyMaterialRoutes(
         options.some((option) => !option || option.length > 300) ||
         new Set(options).size !== options.length ||
         unitId === undefined ||
-        !validMaterialClassification(db, Number(draft.academic_year_id), unitId) ||
+        !(await validMaterialClassification(db, Number(draft.academic_year_id), unitId)) ||
         (semester !== null && semester.length > 80) ||
         difficulty === undefined ||
         (correctAnswer !== null && !options.includes(correctAnswer)) ||
@@ -370,25 +417,26 @@ export function registerStudyMaterialRoutes(
         res.status(400).json({ error: 'Review fields are invalid; preserve the required answer options.' });
         return;
       }
-      db.prepare(
+      await db.execute(
         `UPDATE question_import_drafts
-         SET unit_id = ?, semester = ?, topic = ?, difficulty = ?, prompt = ?, options_json = ?,
-             correct_answer = ?, explanation = ?, reviewed_by = ?, reviewed_at = datetime('now'),
-             updated_at = datetime('now')
-         WHERE id = ? AND status = 'draft'`
-      ).run(
-        unitId,
-        semester,
-        topic,
-        difficulty,
-        prompt,
-        JSON.stringify(options),
-        correctAnswer,
-        explanation,
-        req.authUser!.id,
-        id
+         SET unit_id = $1, semester = $2, topic = $3, difficulty = $4, prompt = $5, options_json = $6,
+             correct_answer = $7, explanation = $8, reviewed_by = $9, reviewed_at = CURRENT_TIMESTAMP,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $10 AND status = 'draft'`,
+        [
+          unitId,
+          semester,
+          topic,
+          difficulty,
+          prompt,
+          JSON.stringify(options),
+          correctAnswer,
+          explanation,
+          req.authUser!.id,
+          id,
+        ]
       );
-      writeAuditLog(db, {
+      await writeAuditLog(db, {
         userId: req.authUser!.id,
         action: 'QUESTION_IMPORT_DRAFT_REVIEWED',
         entityType: 'question_import_draft',
@@ -397,18 +445,19 @@ export function registerStudyMaterialRoutes(
         ipAddress: req.ip,
       });
       res.json({ ok: true });
-    }
+    })
   );
 
   app.post(
     '/api/admin/question-import-drafts/:id/publish',
     requireAuth,
     requireAdmin,
-    (req: AuthenticatedRequest, res) => {
+    asyncRoute(async (req, res) => {
       const id = Number(req.params.id);
-      const draft = db
-        .prepare(`SELECT * FROM question_import_drafts WHERE id = ? AND status = 'draft'`)
-        .get(id) as Record<string, unknown> | undefined;
+      const draft = await db.queryOne<Record<string, unknown>>(
+        `SELECT * FROM question_import_drafts WHERE id = $1 AND status = 'draft'`,
+        [id]
+      );
       if (!draft) {
         res.status(404).json({ error: 'Question import draft not found.' });
         return;
@@ -427,7 +476,7 @@ export function registerStudyMaterialRoutes(
       const category =
         draft.category === 'true_false' || draft.category === 'physics_quiz' ? draft.category : null;
       if (
-        !validMaterialClassification(db, Number(draft.academic_year_id), unitId) ||
+        !(await validMaterialClassification(db, Number(draft.academic_year_id), unitId)) ||
         !difficulty ||
         !category ||
         !answer ||
@@ -440,16 +489,14 @@ export function registerStudyMaterialRoutes(
         return;
       }
 
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const inserted = db
-          .prepare(
-            `INSERT INTO questions (
-              academic_year_id, unit_id, category, difficulty, subtype, prompt,
-              correct_answer, options_json, explanation, status, created_by, approved_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?)`
-          )
-          .run(
+      const questionId = await db.transaction(async (tx) => {
+        const insertedId = await tx.insertReturningId(
+          `INSERT INTO questions (
+             academic_year_id, unit_id, category, difficulty, subtype, prompt,
+             correct_answer, options_json, explanation, status, created_by, approved_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'published', $10, $11)
+           RETURNING id`,
+          [
             Number(draft.academic_year_id),
             unitId,
             category,
@@ -460,50 +507,48 @@ export function registerStudyMaterialRoutes(
             JSON.stringify(options),
             explanation,
             req.authUser!.id,
-            req.authUser!.id
-          );
-        const questionId = Number(inserted.lastInsertRowid);
-        db.prepare(
+            req.authUser!.id,
+          ]
+        );
+        await tx.execute(
           `UPDATE question_import_drafts
-           SET status = 'published', published_question_id = ?, reviewed_by = ?,
-               reviewed_at = datetime('now'), updated_at = datetime('now')
-           WHERE id = ? AND status = 'draft'`
-        ).run(questionId, req.authUser!.id, id);
-        writeAuditLog(db, {
+           SET status = 'published', published_question_id = $1, reviewed_by = $2,
+               reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $3 AND status = 'draft'`,
+          [insertedId, req.authUser!.id, id]
+        );
+        await writeAuditLog(tx, {
           userId: req.authUser!.id,
           action: 'QUESTION_IMPORT_PUBLISHED',
           entityType: 'question_import_draft',
           entityId: id,
-          details: `Published imported question as question ${questionId}`,
+          details: `Published imported question as question ${insertedId}`,
           ipAddress: req.ip,
         });
-        db.exec('COMMIT');
-        res.json({ ok: true, questionId });
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
-    }
+        return insertedId;
+      });
+      res.json({ ok: true, questionId });
+    })
   );
 
   app.post(
     '/api/admin/question-import-drafts/:id/reject',
     requireAuth,
     requireAdmin,
-    (req: AuthenticatedRequest, res) => {
+    asyncRoute(async (req, res) => {
       const id = Number(req.params.id);
-      const result = db
-        .prepare(
-          `UPDATE question_import_drafts
-           SET status = 'rejected', reviewed_by = ?, reviewed_at = datetime('now'), updated_at = datetime('now')
-           WHERE id = ? AND status = 'draft'`
-        )
-        .run(req.authUser!.id, id);
-      if (!result.changes) {
+      const result = await db.execute(
+        `UPDATE question_import_drafts
+         SET status = 'rejected', reviewed_by = $1, reviewed_at = CURRENT_TIMESTAMP,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2 AND status = 'draft'`,
+        [req.authUser!.id, id]
+      );
+      if (!result.rowCount) {
         res.status(404).json({ error: 'Question import draft not found.' });
         return;
       }
-      writeAuditLog(db, {
+      await writeAuditLog(db, {
         userId: req.authUser!.id,
         action: 'QUESTION_IMPORT_REJECTED',
         entityType: 'question_import_draft',
@@ -512,6 +557,6 @@ export function registerStudyMaterialRoutes(
         ipAddress: req.ip,
       });
       res.json({ ok: true });
-    }
+    })
   );
 }

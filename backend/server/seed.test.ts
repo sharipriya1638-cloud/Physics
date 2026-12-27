@@ -3,15 +3,17 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { applyStudyContentMigrations } from './seed.ts';
 import { SEED_QUESTIONS, SOUND_DOCX_QUESTIONS } from './seedData.ts';
+import { createTestDb } from './testDb.ts';
 
-test('Sound.docx content migration preserves other-year materials and creates ungraded drafts', () => {
+test('Sound.docx content migration preserves other-year materials and creates ungraded drafts', async () => {
   const db = new DatabaseSync(':memory:');
+  const appDb = createTestDb(db);
   db.exec(`
     CREATE TABLE content_migrations (
       migration_id TEXT PRIMARY KEY,
       applied_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
-    CREATE TABLE academic_years (id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE);
+    CREATE TABLE academic_years (id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, sort_order INTEGER NOT NULL DEFAULT 1);
     CREATE TABLE users (id INTEGER PRIMARY KEY, user_code TEXT NOT NULL, role TEXT NOT NULL);
     CREATE TABLE physics_units (
       id INTEGER PRIMARY KEY,
@@ -54,12 +56,26 @@ test('Sound.docx content migration preserves other-year materials and creates un
       reviewed_at TEXT
     );
     CREATE TABLE questions (
-      id INTEGER PRIMARY KEY,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
       academic_year_id INTEGER NOT NULL,
       unit_id INTEGER NOT NULL,
-      created_by INTEGER,
+      category TEXT NOT NULL DEFAULT 'physics_quiz',
+      difficulty TEXT NOT NULL DEFAULT 'easy',
+      subtype TEXT,
       prompt TEXT NOT NULL,
-      status TEXT NOT NULL
+      formula_latex TEXT,
+      given_values_json TEXT NOT NULL DEFAULT '[]',
+      required_quantity TEXT,
+      correct_answer TEXT NOT NULL DEFAULT '',
+      numerical_tolerance REAL NOT NULL DEFAULT 2.0,
+      expected_unit TEXT,
+      options_json TEXT NOT NULL DEFAULT '[]',
+      pairs_json TEXT NOT NULL DEFAULT '[]',
+      explanation TEXT NOT NULL DEFAULT '',
+      step_by_step_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL,
+      created_by INTEGER,
+      approved_by INTEGER
     );
     CREATE TABLE student_answers (id INTEGER PRIMARY KEY, question_id INTEGER NOT NULL);
     CREATE TABLE audit_logs (
@@ -103,8 +119,8 @@ test('Sound.docx content migration preserves other-year materials and creates un
   db.prepare('INSERT INTO student_answers (id, question_id) VALUES (1, 1)').run();
 
   try {
-    applyStudyContentMigrations(db);
-    applyStudyContentMigrations(db);
+    await applyStudyContentMigrations(appDb);
+    await applyStudyContentMigrations(appDb);
 
     const ug1Materials = JSON.parse(
       String(db.prepare('SELECT learning_materials_json FROM physics_units WHERE id = 2').get()?.learning_materials_json)

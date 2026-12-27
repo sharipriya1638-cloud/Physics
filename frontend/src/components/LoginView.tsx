@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import { Eye, EyeOff, Loader2, Lock, Moon, Sun, User } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
 import { apiRequest, setAuthToken } from '../api/client';
 import type { AuthUser } from '../shared/types';
 import {
@@ -9,14 +9,12 @@ import {
 
 interface LoginViewProps {
   theme?: 'dark' | 'light';
-  onToggleTheme?: () => void;
   onAuthenticated: (user: AuthUser) => void;
 }
 
 export function LoginView({
   onAuthenticated,
   theme = 'dark',
-  onToggleTheme,
 }: LoginViewProps) {
   const [userCode, setUserCode] = useState('');
   const [password, setPassword] = useState('');
@@ -196,18 +194,6 @@ export function LoginView({
         cardFocused={focusedField !== null}
         burstEvent={burstEvent}
       />
-
-      {onToggleTheme && (
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          className="absolute right-4 top-4 z-20 inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-xs font-semibold text-slate-200 backdrop-blur-md transition hover:border-cyan-400/40 hover:text-white"
-          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-        >
-          {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
-        </button>
-      )}
 
       <main className="arena-page-enter relative z-10 grid w-full place-items-center pt-12 lg:max-w-6xl lg:pt-0">
         <section

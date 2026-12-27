@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiRequest, setAuthToken, sharedApiClient } from './api/client';
 import { AdminPortal } from './components/AdminPortal';
+import { AchievementsView } from './components/AchievementsView';
 import { ChallengeArena } from './components/ChallengeArena';
 import { ChallengeConfigurator } from './components/ChallengeConfigurator';
 import { ChallengeResults } from './components/ChallengeResults';
 import { FacultyPortal } from './components/FacultyPortal';
-import { GameFeedbackOverlay, unlockGameAudio } from './components/GameEffects';
+import { GameFeedbackOverlay, GameFeedbackSettings, unlockGameAudio } from './components/GameEffects';
 import { LeaderboardView } from './components/LeaderboardView';
 import { LoginView } from './components/LoginView';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PhysicsSimulations } from './components/PhysicsSimulations';
+import { QuestionDeck } from './components/QuestionDeck';
 import { ReportsPortal } from './components/ReportsPortal';
 import { StudentDashboard } from './components/StudentDashboard';
 import { TopNav, type AppSection } from './components/TopNav';
@@ -78,7 +80,6 @@ export default function App() {
   const [dashboardData, setDashboardData] = useState<StudentDashboardData | null>(null);
   const [dashboardError, setDashboardError] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<ChallengeCategory>('physics_quiz');
-  const [selectedSimId, setSelectedSimId] = useState<string | undefined>(undefined);
 
   const [activeSession, setActiveSession] = useState<ChallengeSessionStartResponse | null>(null);
   const [challengeResult, setChallengeResult] = useState<ChallengeResultSummary | null>(null);
@@ -253,7 +254,7 @@ export default function App() {
         }
       );
       setChallengeResult(null);
-      setActiveSession(session);
+      setActiveSession({ ...session, dailyType });
     } catch (err) {
       setChallengeError(err instanceof Error ? err.message : 'Daily challenge unavailable');
     } finally {
@@ -363,17 +364,38 @@ export default function App() {
     return (
       <LoginView
         theme={theme}
-        onToggleTheme={toggleTheme}
         onAuthenticated={handleAuthenticated}
       />
     );
   }
+
+  const dashboardDataFallback = dashboardError ? (
+    <div className="mx-auto max-w-7xl px-6 py-12">
+      <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/[0.08] p-6 text-sm text-red-300">
+        <div className="font-black">Dashboard unavailable</div>
+        <p className="mt-2 text-red-200/70">{dashboardError}</p>
+        <button type="button" onClick={() => void loadAcademicsAndDashboard(user)} className="mt-4 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white">
+          Retry
+        </button>
+      </div>
+    </div>
+  ) : (
+    <div className="mx-auto max-w-7xl px-6 py-12">
+      <div className="space-y-4" aria-label="Loading student dashboard">
+        <div className="h-36 animate-pulse rounded-[24px] bg-white/[0.04]" />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((item) => <div key={item} className="h-24 animate-pulse rounded-[20px] bg-white/[0.04]" />)}
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className={`${theme === 'dark' ? 'dark' : 'theme-light'} min-h-screen scientific-grid bg-[#09090F] text-slate-100 flex flex-col`}>
       <TopNav
         user={user}
         activeSection={section}
+        isDailyEquationActive={section === 'dashboard' && activeSession?.dailyType === 'equation'}
         theme={theme}
         onToggleTheme={toggleTheme}
         announcements={dashboardData?.announcements}
@@ -382,6 +404,7 @@ export default function App() {
           setChallengeResult(null);
           setSection(next);
         }}
+        onStartDaily={startDailyChallenge}
         onSelectCategory={(category) => {
           setSelectedCategory(category);
           setChallengeError('');
@@ -430,10 +453,6 @@ export default function App() {
                 setSection('configure');
               }}
               onStartDaily={startDailyChallenge}
-              onOpenSimulation={(simId) => {
-                setSelectedSimId(simId);
-                setSection('simulations');
-              }}
               onNavigate={setSection}
               offlinePack={offlinePack}
               pendingSyncCount={offlineOutbox.length}
@@ -443,24 +462,7 @@ export default function App() {
               onSyncOfflineNow={handleSyncOfflineOutbox}
             />
           ) : (
-            <div className="mx-auto max-w-7xl px-6 py-12">
-              {dashboardError ? (
-                <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/[0.08] p-6 text-sm text-red-300">
-                  <div className="font-black">Dashboard unavailable</div>
-                  <p className="mt-2 text-red-200/70">{dashboardError}</p>
-                  <button type="button" onClick={() => void loadAcademicsAndDashboard(user)} className="mt-4 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white">
-                    Retry
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-4" aria-label="Loading student dashboard">
-                  <div className="h-36 animate-pulse rounded-[24px] bg-white/[0.04]" />
-                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                    {[0, 1, 2, 3].map((item) => <div key={item} className="h-24 animate-pulse rounded-[20px] bg-white/[0.04]" />)}
-                  </div>
-                </div>
-              )}
-            </div>
+            dashboardDataFallback
           )
         ) : section === 'configure' ? (
           <ChallengeConfigurator
@@ -474,9 +476,17 @@ export default function App() {
             onBack={() => setSection(user.role === 'student' ? 'dashboard' : user.role)}
             onStart={startConfiguredChallenge}
           />
+        ) : section === 'sound-settings' && user.role === 'student' ? (
+          <section className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8" aria-labelledby="sound-settings-heading">
+            <h1 id="sound-settings-heading" className="mb-5 font-display text-2xl font-black text-white">Sound settings</h1>
+            <GameFeedbackSettings />
+          </section>
+        ) : section === 'question-deck' && user.role === 'student' ? (
+          dashboardData ? <QuestionDeck questions={dashboardData.railQuestions} /> : dashboardDataFallback
+        ) : section === 'achievements' && user.role === 'student' ? (
+          dashboardData ? <AchievementsView achievements={dashboardData.achievements} /> : dashboardDataFallback
         ) : section === 'simulations' ? (
           <PhysicsSimulations
-            initialSimId={selectedSimId}
             onLaunchRelatedChallenge={(cat) => {
               setSelectedCategory(cat);
               setSection('configure');

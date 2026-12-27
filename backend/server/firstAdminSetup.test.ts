@@ -5,12 +5,14 @@ import { DatabaseSync } from 'node:sqlite';
 import type { AddressInfo } from 'node:net';
 import { registerRoutes } from './routes.ts';
 import { signAuthToken, verifyPassword } from './auth.ts';
+import { createTestDb } from './testDb.ts';
 
 test('empty database setup requires the configured passcode and creates one admin', async (t) => {
   const previousPasscode = process.env.ADMIN_DEFAULT_PASSCODE;
   process.env.ADMIN_DEFAULT_PASSCODE = 'test-first-admin-setup-key';
 
   const db = new DatabaseSync(':memory:');
+  const appDb = createTestDb(db);
   db.exec(`
     CREATE TABLE users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -116,7 +118,7 @@ test('empty database setup requires the configured passcode and creates one admi
 
   const app = express();
   app.use(express.json());
-  registerRoutes(app, db);
+  registerRoutes(app, appDb);
   const server = app.listen(0, '127.0.0.1');
   t.after(async () => {
     await new Promise<void>((resolve, reject) =>

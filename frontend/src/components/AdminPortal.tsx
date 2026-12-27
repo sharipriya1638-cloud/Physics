@@ -1215,7 +1215,7 @@ export function AdminPortal({
         {activeMod === 'study_materials' && <StudyMaterialsPanel years={years} units={units} />}
         {activeMod === 'ai_center' && <AiCenter years={years} units={units} />}
         {activeMod === 'document_upload' && (
-          <DocumentUploadPanel user={user} years={years} units={units} onCommitted={onRefreshAcademics} />
+          <DocumentUploadPanel years={years} units={units} />
         )}
         {activeMod === 'quiz_mgmt' && (
           <QuestionBankPanel user={user} years={years} units={units} lockedCategory="physics_quiz" title="Physics Quiz Management" />

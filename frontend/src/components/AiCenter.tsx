@@ -549,7 +549,7 @@ export function AiCenter({ years, units }: { years: AcademicYear[]; units: Physi
                 <div>
                   <h2 className="font-semibold">Administrator Assistant</h2>
                   <p className="mt-1 text-xs text-slate-500">
-                    Uses verified SQLite aggregates; student identifiers are removed before AI requests.
+                    Uses verified PostgreSQL aggregates; student identifiers are removed before AI requests.
                   </p>
                 </div>
                 <button type="button" className={buttonClass} onClick={startNewConversation} disabled={!configured || busy}>

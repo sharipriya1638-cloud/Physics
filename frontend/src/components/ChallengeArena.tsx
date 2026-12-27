@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import gsap from 'gsap';
 import { Calculator, ChevronLeft, Clock, HelpCircle, Send } from 'lucide-react';
 import {
@@ -57,6 +57,96 @@ const COMMON_UNITS = [
   'deg',
 ];
 
+function NumericalScratchpad({ disabled }: { disabled: boolean }) {
+  const [strokes, setStrokes] = useState<string[]>([]);
+  const [activeStroke, setActiveStroke] = useState('');
+  const activePointerId = useRef<number | null>(null);
+  const activeStrokeRef = useRef('');
+
+  const getPoint = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return {
+      x: ((event.clientX - bounds.left) / Math.max(bounds.width, 1)) * 1000,
+      y: ((event.clientY - bounds.top) / Math.max(bounds.height, 1)) * 300,
+    };
+  };
+
+  const startStroke = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (disabled || activePointerId.current !== null) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    activePointerId.current = event.pointerId;
+    const { x, y } = getPoint(event);
+    activeStrokeRef.current = `M ${x} ${y} L ${x} ${y}`;
+    setActiveStroke(activeStrokeRef.current);
+  };
+
+  const continueStroke = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (disabled || activePointerId.current !== event.pointerId) return;
+    const { x, y } = getPoint(event);
+    activeStrokeRef.current += ` L ${x} ${y}`;
+    setActiveStroke(activeStrokeRef.current);
+  };
+
+  const finishStroke = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (activePointerId.current !== event.pointerId) return;
+    setStrokes((previous) => [...previous, activeStrokeRef.current]);
+    activePointerId.current = null;
+    activeStrokeRef.current = '';
+    setActiveStroke('');
+  };
+
+  const clearWork = () => {
+    setStrokes([]);
+    setActiveStroke('');
+    activeStrokeRef.current = '';
+  };
+
+  return (
+    <section className="space-y-2" aria-label="Rough calculation workspace">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold">Rough Work</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Draw with your mouse, touch, or stylus. This work is not submitted.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={clearWork}
+          disabled={disabled || (strokes.length === 0 && !activeStroke)}
+          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold hover:border-cyan-500 disabled:opacity-40 dark:border-slate-700"
+        >
+          Clear work
+        </button>
+      </div>
+      <svg
+        viewBox="0 0 1000 300"
+        preserveAspectRatio="none"
+        role="img"
+        aria-label="Blank drawing area for rough calculations"
+        className={`h-48 w-full touch-none rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#060B18] sm:h-56 ${
+          disabled ? 'cursor-not-allowed' : 'cursor-crosshair'
+        }`}
+        onPointerDown={startStroke}
+        onPointerMove={continueStroke}
+        onPointerUp={finishStroke}
+        onPointerCancel={finishStroke}
+      >
+        <path
+          d={[...strokes, activeStroke].filter(Boolean).join(' ')}
+          fill="none"
+          stroke="#06b6d4"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    </section>
+  );
+}
+
 export function ChallengeArena({
   session,
   submitting,
@@ -82,6 +172,7 @@ export function ChallengeArena({
   // Match the Formula state per question
   const [selectedLeftItem, setSelectedLeftItem] = useState<string | null>(null);
   const [draggedRightItem, setDraggedRightItem] = useState<string | null>(null);
+  const [draggedEquationOption, setDraggedEquationOption] = useState<string | null>(null);
 
   const particleLayerRef = useRef<HTMLDivElement | null>(null);
   const advanceTimerRef = useRef<number | null>(null);
@@ -97,6 +188,7 @@ export function ChallengeArena({
     setTimeLeft(session.timerSeconds);
     setShowHint(false);
     setSelectedLeftItem(null);
+    setDraggedEquationOption(null);
     setAnswerError('');
     setTimeoutQuestionId(null);
     setFeedbackAnimationQuestionId(null);
@@ -496,6 +588,15 @@ export function ChallengeArena({
         <div className="text-lg sm:text-xl font-medium leading-relaxed">
           <MathText text={question.prompt} />
         </div>
+        {question.category === 'numerical_challenge' && question.imageUrl && (
+          <figure className="overflow-hidden rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-[#060B18]">
+            <img
+              src={question.imageUrl}
+              alt="Diagram for this numerical challenge question"
+              className="mx-auto max-h-80 max-w-full object-contain"
+            />
+          </figure>
+        )}
         {isTimedOut && (
           <div role="alert" className="arena-timeout-banner">
             Time expired. This question will be recorded as unanswered.
@@ -509,7 +610,93 @@ export function ChallengeArena({
         )}
 
         {/* Mode 1, 2, 4, 6: MCQ / Equation / True-False / Abbreviation */}
-        {question.category !== 'numerical_challenge' && question.category !== 'match_formula' && (
+        {question.category === 'equation_challenge' && (
+          <div className="space-y-4">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Drag an answer into the box, or select an answer to place it there.
+            </p>
+            <div
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                const option = event.dataTransfer.getData('text/plain') || draggedEquationOption;
+                if (
+                  !isAnswerLocked &&
+                  !isTimedOut &&
+                  !submitting &&
+                  option &&
+                  question.options.includes(option)
+                ) {
+                  setQuestionAnswer(option);
+                  triggerConfirmPulse();
+                }
+                setDraggedEquationOption(null);
+              }}
+              role="group"
+              aria-label="Equation answer drop zone"
+              className={`min-h-16 rounded-xl border-2 border-dashed p-4 transition-colors ${
+                currentAnswer
+                  ? 'border-cyan-500 bg-cyan-500/10'
+                  : 'border-slate-300 bg-slate-50 dark:border-slate-700 dark:bg-[#060B18]'
+              }`}
+            >
+              <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Your answer
+              </div>
+              <div aria-live="polite" className="mt-1 min-h-6 text-sm font-medium text-slate-100">
+                {currentAnswer ? <MathText text={currentAnswer} /> : 'Drop an answer here'}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {question.options.map((option, idx) => {
+                const isSelected = currentAnswer === option;
+                const isCorrectOption =
+                  currentFeedback?.correctAnswer.toLowerCase() === option.toLowerCase();
+                const isWrongSelection =
+                  currentFeedback?.answerStatus === 'wrong' && isSelected;
+                return (
+                  <button
+                    key={`${question.id}-equation-opt-${idx}`}
+                    type="button"
+                    aria-pressed={isSelected}
+                    disabled={isAnswerLocked || isTimedOut || submitting}
+                    draggable={!isAnswerLocked && !isTimedOut && !submitting}
+                    onDragStart={(event) => {
+                      setDraggedEquationOption(option);
+                      event.dataTransfer.setData('text/plain', option);
+                      event.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    onDragEnd={() => setDraggedEquationOption(null)}
+                    onClick={() => {
+                      setQuestionAnswer(option);
+                      triggerConfirmPulse();
+                    }}
+                    className={`arena-option w-full p-4 rounded-xl border text-left transition-all flex items-start gap-3 ${
+                      isCorrectOption
+                        ? 'arena-option-correct'
+                        : isWrongSelection
+                        ? 'arena-option-wrong'
+                        : isSelected
+                        ? 'border-cyan-500 bg-cyan-500/10 ring-1 ring-cyan-500'
+                        : 'hover:border-cyan-400/60'
+                    }`}
+                  >
+                    <span className="font-mono text-xs font-bold w-6 h-6 rounded-md flex items-center justify-center shrink-0 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                      {String.fromCharCode(65 + idx)}
+                    </span>
+                    <span className="text-sm leading-snug pt-0.5 text-slate-100">
+                      <MathText text={option} />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {question.category !== 'equation_challenge' &&
+          question.category !== 'numerical_challenge' &&
+          question.category !== 'match_formula' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {question.options.map((opt, idx) => {
               const isSelected = currentAnswer === opt;
@@ -722,6 +909,10 @@ export function ChallengeArena({
                 </select>
               </div>
             </div>
+
+            <NumericalScratchpad
+              disabled={isAnswerLocked || isTimedOut || submitting}
+            />
           </div>
         )}
 
@@ -832,12 +1023,16 @@ export function ChallengeArena({
                 feedback={currentFeedback}
                 animate={feedbackAnimationQuestionId === question.id}
                 showCorrectAnswer={
-                  question.category === 'numerical_challenge' || question.category === 'match_formula'
+                  question.category === 'equation_challenge' ||
+                  question.category === 'numerical_challenge' ||
+                  question.category === 'match_formula'
                 }
               />
         )}
 
-        {(question.category === 'numerical_challenge' || question.category === 'match_formula') &&
+        {(question.category === 'equation_challenge' ||
+          question.category === 'numerical_challenge' ||
+          question.category === 'match_formula') &&
           !currentFeedback && (
             <button
               type="button"

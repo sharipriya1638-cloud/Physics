@@ -1,9 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Play } from 'lucide-react';
-import {
-  ALLOWED_QUESTION_COUNTS,
-  CHALLENGE_CATEGORY_LABELS,
-} from '../shared/physicsRules';
+import { ALLOWED_QUESTION_COUNTS, CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
 import type {
   AcademicYear,
   ChallengeCategory,
@@ -40,14 +37,14 @@ export function ChallengeConfigurator({
   onBack,
   onStart,
 }: ChallengeConfiguratorProps) {
-  const [category, setCategory] = useState<ChallengeCategory>(initialCategory);
+  const defaultTimerSeconds =
+    initialCategory === 'physics_quiz' ? 15 : permittedSettings?.defaultTimerSeconds ?? 15;
+  const category = initialCategory;
+  const timerSeconds = defaultTimerSeconds;
   const [academicYearId, setAcademicYearId] = useState<number>(defaultYearId || years[0]?.id || 1);
   const [unitId, setUnitId] = useState<number | 'all'>('all');
   const [difficulty, setDifficulty] = useState<Difficulty>('mixed');
-  const [questionCount, setQuestionCount] = useState<10 | 15 | 20 | 25 | 50>(10);
-  const [timerSeconds, setTimerSeconds] = useState<number>(
-    permittedSettings?.defaultTimerSeconds ?? 15
-  );
+  const [questionCount, setQuestionCount] = useState<10 | 15 | 20>(10);
 
   const yearUnits = useMemo(
     () => units.filter((u) => u.academicYearId === academicYearId),
@@ -58,11 +55,9 @@ export function ChallengeConfigurator({
   const selectedUnit =
     unitId === 'all' ? null : yearUnits.find((u) => u.id === unitId);
 
-  const allowedCounts = (permittedSettings?.allowedCounts ?? ALLOWED_QUESTION_COUNTS) as Array<
-    10 | 15 | 20 | 25 | 50
-  >;
-  const minTimer = permittedSettings?.minTimerSeconds ?? 10;
-  const maxTimer = permittedSettings?.maxTimerSeconds ?? 50;
+  const allowedCounts = (permittedSettings?.allowedCounts ?? ALLOWED_QUESTION_COUNTS).filter(
+    (count): count is 10 | 15 | 20 => count === 10 || count === 15 || count === 20
+  );
 
   return (
     <div className="arena-screen max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -83,7 +78,7 @@ export function ChallengeConfigurator({
           <div>
             <h1 className="font-display text-2xl font-bold">Configure Challenge Session</h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Customize your challenge mode, academic syllabus scope, difficulty, and per-question countdown.
+              Customize your academic syllabus scope and difficulty.
             </p>
           </div>
 
@@ -93,34 +88,10 @@ export function ChallengeConfigurator({
             </div>
           )}
 
-          {/* 1. Challenge Type */}
+          {/* 1. Academic Year */}
           <div className="space-y-2">
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              1. Challenge Category
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {(Object.keys(CHALLENGE_CATEGORY_LABELS) as ChallengeCategory[]).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  aria-pressed={category === cat}
-                  onClick={() => setCategory(cat)}
-                  className={`arena-choice-button px-3 py-2.5 rounded-lg text-xs font-semibold border text-left transition-colors ${
-                    category === cat
-                      ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-400'
-                  }`}
-                >
-                  {CHALLENGE_CATEGORY_LABELS[cat]}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* 2. Academic Year */}
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              2. Academic Year
+              1. Academic Year
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {years.map((y) => (
@@ -143,10 +114,10 @@ export function ChallengeConfigurator({
             </div>
           </div>
 
-          {/* 3. Physics Unit */}
+          {/* 2. Physics Unit */}
           <div className="space-y-2">
             <label htmlFor="unit-select" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              3. Physics Unit ({selectedYear?.name})
+              2. Physics Unit ({selectedYear?.name})
             </label>
             <select
               id="unit-select"
@@ -163,11 +134,11 @@ export function ChallengeConfigurator({
             </select>
           </div>
 
-          {/* 4. Difficulty & 5. Question Count */}
+          {/* 3. Difficulty & 4. Question Count */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                4. Difficulty Level
+                3. Difficulty Level
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {(['easy', 'medium', 'difficult', 'mixed'] as Difficulty[]).map((d) => (
@@ -189,7 +160,7 @@ export function ChallengeConfigurator({
 
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                5. Question Count
+                4. Question Count
               </label>
               <div className="flex flex-wrap gap-2">
                 {allowedCounts.map((cnt) => (
@@ -209,33 +180,6 @@ export function ChallengeConfigurator({
               </div>
             </div>
           </div>
-
-          {/* 6. Timer Per Question */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label htmlFor="timer-range" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                6. Timer Per Question
-              </label>
-              <span className="font-mono text-sm font-bold text-cyan-600 dark:text-cyan-400 tabular-nums">
-                {timerSeconds} seconds
-              </span>
-            </div>
-            <input
-              id="timer-range"
-              type="range"
-              min={minTimer}
-              max={maxTimer}
-              step={5}
-              value={timerSeconds}
-              onChange={(e) => setTimerSeconds(Number(e.target.value))}
-              className="w-full accent-cyan-500"
-            />
-            <div className="flex justify-between text-xs font-mono text-slate-400">
-              <span>{minTimer}s</span>
-              <span>Default 15s</span>
-              <span>{maxTimer}s</span>
-            </div>
-          </div>
         </div>
 
         {/* Right Summary Panel */}
@@ -243,10 +187,6 @@ export function ChallengeConfigurator({
           <h2 className="font-display text-lg font-bold">Challenge Summary</h2>
 
           <dl className="space-y-3 text-sm">
-            <div className="flex justify-between gap-2">
-              <dt className="text-slate-500 dark:text-slate-400">Category</dt>
-              <dd className="font-semibold text-right">{CHALLENGE_CATEGORY_LABELS[category]}</dd>
-            </div>
             <div className="flex justify-between gap-2">
               <dt className="text-slate-500 dark:text-slate-400">Academic Year</dt>
               <dd className="font-semibold text-right">{selectedYear?.name}</dd>
@@ -256,6 +196,10 @@ export function ChallengeConfigurator({
               <dd className="font-semibold text-right">
                 {selectedUnit ? `Unit ${selectedUnit.unitNumber}: ${selectedUnit.name}` : 'All Units'}
               </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-500 dark:text-slate-400">Category</dt>
+              <dd className="font-semibold text-right">{CHALLENGE_CATEGORY_LABELS[category]}</dd>
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-slate-500 dark:text-slate-400">Difficulty</dt>

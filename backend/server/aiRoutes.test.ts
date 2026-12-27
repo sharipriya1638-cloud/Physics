@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { AddressInfo } from 'node:net';
 import type { AuthenticatedRequest } from './auth.ts';
 import { registerAiAdminRoutes } from './aiRoutes.ts';
+import { createTestDb } from './testDb.ts';
 import type { AuthUser } from '../../frontend/src/shared/types.ts';
 import { createAuthMiddleware } from './auth.ts';
 
@@ -16,8 +17,9 @@ test('AI endpoints require admin auth and report missing OpenAI configuration', 
     else process.env.OPENAI_API_KEY = previousKey;
   });
 
-  const db = new DatabaseSync(':memory:');
-  db.exec(`
+  const sqlite = new DatabaseSync(':memory:');
+  const db = createTestDb(sqlite);
+  sqlite.exec(`
     CREATE TABLE system_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE ai_jobs (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE ai_usage_logs (
@@ -38,7 +40,7 @@ test('AI endpoints require admin auth and report missing OpenAI configuration', 
     role: 'admin',
     mustChangePassword: false,
   };
-  const requireAuth: ReturnType<typeof createAuthMiddleware> = (req, res, next) => {
+  const requireAuth: ReturnType<typeof createAuthMiddleware> = async (req, _res, next) => {
     if (req.headers.authorization === 'Bearer test-admin') {
       (req as AuthenticatedRequest).authUser = admin;
     }
@@ -50,7 +52,7 @@ test('AI endpoints require admin auth and report missing OpenAI configuration', 
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve()))
     );
-    db.close();
+    await db.close();
   });
   await new Promise<void>((resolve) => server.once('listening', resolve));
   const address = server.address() as AddressInfo;

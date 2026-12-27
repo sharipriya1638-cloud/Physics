@@ -146,12 +146,7 @@ export function FacultyPortal({
       )}
 
       {tab === 'upload' && (
-        <DocumentUploadPanel
-          user={user}
-          years={assignedYears}
-          units={assignedUnits}
-          onCommitted={onRefreshAcademics}
-        />
+        <DocumentUploadPanel years={assignedYears} units={assignedUnits} />
       )}
 
       {tab === 'questions' && (

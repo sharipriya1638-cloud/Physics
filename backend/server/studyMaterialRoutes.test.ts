@@ -6,10 +6,12 @@ import type { AddressInfo } from 'node:net';
 import type { AuthenticatedRequest } from './auth.ts';
 import { createAuthMiddleware } from './auth.ts';
 import { registerStudyMaterialRoutes } from './studyMaterialRoutes.ts';
+import { createTestDb } from './testDb.ts';
 import type { AuthUser } from '../../frontend/src/shared/types.ts';
 
 test('study material upload requires admin review and imported questions require explicit verification', async (t) => {
   const db = new DatabaseSync(':memory:');
+  const appDb = createTestDb(db);
   db.exec(`
     CREATE TABLE academic_years (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL);
     CREATE TABLE physics_units (id INTEGER PRIMARY KEY, academic_year_id INTEGER NOT NULL, name TEXT NOT NULL);
@@ -99,7 +101,7 @@ test('study material upload requires admin review and imported questions require
     role: 'admin',
     mustChangePassword: false,
   };
-  const requireAuth: ReturnType<typeof createAuthMiddleware> = (req, res, next) => {
+  const requireAuth: ReturnType<typeof createAuthMiddleware> = async (req, res, next) => {
     if (req.headers.authorization !== 'Bearer test-admin') {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -109,7 +111,7 @@ test('study material upload requires admin review and imported questions require
   };
   const app = express();
   app.use(express.json());
-  registerStudyMaterialRoutes(app, db, requireAuth);
+  registerStudyMaterialRoutes(app, appDb, requireAuth);
   const server = app.listen(0, '127.0.0.1');
   t.after(async () => {
     await new Promise<void>((resolve, reject) =>

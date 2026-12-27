@@ -155,6 +155,7 @@ export interface ChallengeQuestionClient {
 export interface ChallengeSessionStartResponse {
   sessionId: number;
   category: ChallengeCategory;
+  dailyType?: ChallengeConfig['dailyType'];
   academicYearName: string;
   unitName: string;
   difficulty: string;

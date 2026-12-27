@@ -275,7 +275,7 @@ export function GameFeedbackSettings() {
   };
 
   return (
-    <details className="game-feedback-settings rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528]">
+    <details open className="game-feedback-settings rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528]">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold">
         <Settings2 className="h-4 w-4 text-cyan-500" />
         Sound & vibration settings

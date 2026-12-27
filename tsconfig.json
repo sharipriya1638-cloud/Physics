@@ -24,5 +24,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "mobile", "desktop"]
+  "exclude": ["dist", "frontend/mobile", "frontend/desktop"]
 }

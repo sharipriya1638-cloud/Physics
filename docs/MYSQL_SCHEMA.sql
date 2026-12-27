@@ -1,4 +1,6 @@
 -- Physics Arena: Normalized MySQL 8 Database Schema
+-- This file is MySQL-specific. For Supabase/PostgreSQL, use
+-- SUPABASE_POSTGRES_SCHEMA.sql instead.
 CREATE DATABASE IF NOT EXISTS physics_arena CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE physics_arena;
 

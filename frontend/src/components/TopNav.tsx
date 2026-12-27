@@ -1,25 +1,26 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  Award,
   BarChart3,
   Bell,
   BookOpen,
-  Crown,
-  Gauge,
-  HelpCircle,
+  FunctionSquare,
   LayoutDashboard,
   Moon,
   Settings,
   Sun,
   Trophy,
   UserRound,
-  Zap,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { AuthUser } from '../shared/types';
 
 export type AppSection =
   | 'dashboard'
+  | 'sound-settings'
   | 'configure'
+  | 'question-deck'
+  | 'achievements'
   | 'simulations'
   | 'leaderboards'
   | 'reports'
@@ -29,8 +30,10 @@ export type AppSection =
 interface TopNavProps {
   user: AuthUser;
   activeSection: AppSection;
+  isDailyEquationActive?: boolean;
   onNavigate: (section: AppSection) => void;
   onSelectCategory?: (category: 'physics_quiz' | 'equation_challenge' | 'numerical_challenge') => void;
+  onStartDaily: (dailyType: 'question' | 'equation' | 'numerical' | 'five_quiz') => void;
   onSignOut: () => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
@@ -47,8 +50,10 @@ interface TopNavProps {
 export function TopNav({
   user,
   activeSection,
+  isDailyEquationActive = false,
   onNavigate,
   onSelectCategory,
+  onStartDaily,
   onSignOut,
   theme,
   onToggleTheme,
@@ -87,9 +92,14 @@ export function TopNav({
   }, [readAnnouncementIds, user.userCode]);
 
   const unreadCount = announcements.filter((announcement) => !readAnnouncementIds.includes(announcement.id)).length;
+  const isDailyEquationSelected = activeSection === 'dashboard' && isDailyEquationActive;
+
   const pageLabels: Record<AppSection, string> = {
     dashboard: 'Dashboard',
+    'sound-settings': 'Sound settings',
     configure: 'Quiz setup',
+    'question-deck': '2 & 5-mark question deck',
+    achievements: 'Achievements',
     simulations: 'Physics lab',
     leaderboards: 'Leaderboard',
     reports: 'My progress',
@@ -153,18 +163,22 @@ export function TopNav({
 
   const sidebarItems = [
     { id: 'dashboard' as AppSection, label: 'Dashboard', icon: LayoutDashboard, action: 'navigate' as const },
-    { id: 'configure' as AppSection, label: 'Quiz Battle', icon: Zap, action: 'quiz' as const },
-    { id: 'simulations' as AppSection, label: 'Formula Book', icon: BookOpen, action: 'navigate' as const },
-    { id: 'configure' as AppSection, label: 'Problem Solver', icon: HelpCircle, action: 'numerical' as const },
-    { id: 'configure' as AppSection, label: 'Time Attack', icon: Gauge, action: 'numerical' as const },
-    { id: 'dashboard' as AppSection, label: 'Daily Challenges', icon: Crown, action: 'daily' as const },
+    { id: 'dashboard' as AppSection, label: 'Daily Equation Challenge', icon: FunctionSquare, action: 'daily-equation' as const },
+    { id: 'question-deck' as AppSection, label: '2 & 5-Mark Question Deck', icon: BookOpen, action: 'navigate' as const },
     { id: 'leaderboards' as AppSection, label: 'Leaderboard', icon: Trophy, action: 'navigate' as const },
-    { id: 'dashboard' as AppSection, label: 'Achievements', icon: BarChart3, action: 'achievements' as const },
+    { id: 'achievements' as AppSection, label: 'Achievements', icon: Award, action: 'navigate' as const },
     { id: 'reports' as AppSection, label: 'My Progress', icon: BarChart3, action: 'navigate' as const },
-    { id: 'dashboard' as AppSection, label: 'Settings', icon: Settings, action: 'settings' as const },
+    { id: 'sound-settings' as AppSection, label: 'Sound Settings', icon: Settings, action: 'navigate' as const },
   ];
 
-  const mobileItems = sidebarItems.slice(0, 5);
+  const mobileItems = sidebarItems;
+  const handleSidebarItemClick = (item: (typeof sidebarItems)[number]) => {
+    if (item.action === 'daily-equation') {
+      onStartDaily('equation');
+      return;
+    }
+    onNavigate(item.id);
+  };
 
   return (
     <>
@@ -193,57 +207,27 @@ export function TopNav({
           {sidebarItems.map((item, index) => {
             const Icon = item.icon;
             const active =
-              (item.label === 'Dashboard' && activeSection === 'dashboard') ||
-              (item.label === 'Quiz Battle' && activeSection === 'configure') ||
-              (item.label === 'Problem Solver' && activeSection === 'configure') ||
-              (item.label === 'Time Attack' && activeSection === 'configure') ||
-              (item.label === 'Formula Book' && activeSection === 'simulations') ||
-              (item.label === 'Leaderboard' && activeSection === 'leaderboards') ||
-              (item.label === 'My Progress' && activeSection === 'reports');
+              (item.action === 'navigate' && item.id === activeSection) ||
+              (item.action === 'daily-equation' && isDailyEquationSelected);
+            const isDashboardItem = item.action === 'navigate' && item.id === 'dashboard';
+            const isActive = active && !(isDashboardItem && isDailyEquationSelected);
             return (
               <button
                 key={`${item.label}-${index}`}
                 type="button"
-                onClick={() => {
-                  if (item.action === 'settings') {
-                    onNavigate('dashboard');
-                    window.setTimeout(() => {
-                      document.querySelector('#sound-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }, 120);
-                    return;
-                  }
-                  if (item.action === 'achievements') {
-                    onNavigate('dashboard');
-                    window.setTimeout(() => {
-                      document.querySelector('#achievements')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }, 120);
-                    return;
-                  }
-                  if (item.action === 'daily') {
-                    onNavigate('dashboard');
-                    window.setTimeout(() => {
-                      document.querySelector('#daily-missions')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }, 120);
-                    return;
-                  }
-                  if (item.action === 'quiz') {
-                    onSelectCategory?.('physics_quiz');
-                    return;
-                  }
-                  if (item.action === 'numerical') {
-                    onSelectCategory?.('numerical_challenge');
-                    return;
-                  }
-                  onNavigate(item.id);
-                }}
+                onClick={() => handleSidebarItemClick(item)}
                 title={collapsed ? item.label : undefined}
-                className={`group flex h-11 w-full items-center gap-3 rounded-xl px-3 text-xs font-semibold transition ${
-                  active
+                className={`group flex w-full items-center gap-3 rounded-xl px-3 text-xs font-semibold transition ${
+                  item.id === 'question-deck'
+                    ? 'min-h-14'
+                    : 'h-11'
+                } ${
+                  isActive
                     ? 'bg-violet-500/15 text-white shadow-[inset_3px_0_0_#9747FF]'
                     : 'text-[#A99ABF] hover:bg-white/[0.04] hover:text-white'
                 }`}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-violet-400' : 'group-hover:text-cyan-400'}`} />
+                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-violet-400' : 'group-hover:text-cyan-400'}`} />
                 {!collapsed && <span>{item.label}</span>}
               </button>
             );
@@ -263,7 +247,11 @@ export function TopNav({
         className="fixed left-0 right-0 top-0 z-30 h-16 border-b border-white/[0.07] bg-[#08080D]/95 backdrop-blur-xl lg:left-[var(--student-sidebar-width,232px)]"
       >
         <div className="flex h-full items-center justify-between px-4 sm:px-6">
-          <button type="button" onClick={() => onNavigate('dashboard')} className="flex items-center gap-2 lg:hidden">
+          <button
+            type="button"
+            onClick={() => onNavigate('dashboard')}
+            className="flex items-center gap-2 lg:hidden"
+          >
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-violet-500 font-black text-white">PA</span>
             <span className="font-display text-sm font-black text-white">PHYSICS ARENA</span>
           </button>
@@ -350,32 +338,27 @@ export function TopNav({
         </div>
       </header>
 
-      <nav aria-label="Mobile navigation" className="fixed bottom-0 left-0 right-0 z-50 grid grid-cols-5 border-t border-white/[0.08] bg-[#0D0B13]/95 px-2 py-2 backdrop-blur-xl lg:hidden">
+      <nav aria-label="Mobile navigation" className="fixed bottom-0 left-0 right-0 z-50 flex gap-1 overflow-x-auto border-t border-white/[0.08] bg-[#0D0B13]/95 px-2 py-2 backdrop-blur-xl lg:hidden">
         {mobileItems.map((item, index) => {
           const Icon = item.icon;
           const active =
-            (item.label === 'Dashboard' && activeSection === 'dashboard') ||
-            (item.label === 'Quiz Battle' && activeSection === 'configure') ||
-            (item.label === 'Formula Book' && activeSection === 'simulations') ||
-            (item.label === 'Problem Solver' && activeSection === 'configure') ||
-            (item.label === 'Time Attack' && activeSection === 'configure');
+            (item.action === 'navigate' && item.id === activeSection) ||
+            (item.action === 'daily-equation' && isDailyEquationSelected);
+          const isDashboardItem = item.action === 'navigate' && item.id === 'dashboard';
+          const isActive = active && !(isDashboardItem && isDailyEquationSelected);
           return (
             <button
               key={`${item.label}-mobile-${index}`}
               type="button"
-              onClick={() => {
-                if (item.action === 'quiz') {
-                  onSelectCategory?.('physics_quiz');
-                } else if (item.action === 'numerical') {
-                  onSelectCategory?.('numerical_challenge');
-                } else {
-                  onNavigate(item.id);
-                }
-              }}
-              className={`flex min-h-12 flex-col items-center justify-center gap-1 text-[9px] ${active ? 'text-violet-400' : 'text-[#A99ABF]'}`}
+              onClick={() => handleSidebarItemClick(item)}
+              className={`flex min-h-12 min-w-[60px] shrink-0 flex-col items-center justify-center gap-1 px-1 text-[9px] ${isActive ? 'text-violet-400' : 'text-[#A99ABF]'}`}
             >
               <Icon className="h-4 w-4" />
-              {item.label === 'Problem Solver' ? 'Solver' : item.label}
+              {item.label === 'Daily Equation Challenge'
+                ? 'Daily Equation'
+                : item.label === '2 & 5-Mark Question Deck'
+                ? 'Question Deck'
+                : item.label}
             </button>
           );
         })}

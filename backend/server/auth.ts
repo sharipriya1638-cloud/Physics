@@ -111,22 +111,28 @@ export interface AuthenticatedRequest extends Request {
   authUser?: AuthUser;
 }
 
-export function createAuthMiddleware(getUserById: (id: number) => AuthUser | null) {
-  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-    const authHeader = req.headers.authorization;
-    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const payload = verifyAuthToken(token);
-    if (!payload) {
-      res.status(401).json({ error: 'Authentication required. Please sign in.' });
-      return;
+export function createAuthMiddleware(
+  getUserById: (id: number) => AuthUser | null | Promise<AuthUser | null>
+) {
+  return async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authHeader = req.headers.authorization;
+      const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const payload = verifyAuthToken(token);
+      if (!payload) {
+        res.status(401).json({ error: 'Authentication required. Please sign in.' });
+        return;
+      }
+      const user = await getUserById(payload.uid);
+      if (!user) {
+        res.status(401).json({ error: 'Account inactive or not found.' });
+        return;
+      }
+      req.authUser = user;
+      next();
+    } catch {
+      res.status(500).json({ error: 'Authentication lookup failed.' });
     }
-    const user = getUserById(payload.uid);
-    if (!user) {
-      res.status(401).json({ error: 'Account inactive or not found.' });
-      return;
-    }
-    req.authUser = user;
-    next();
   };
 }
 
@@ -141,5 +147,13 @@ export function requireRole(allowed: UserRole[]) {
       return;
     }
     next();
+  };
+}
+
+export function asyncRoute(
+  handler: (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<void> | void
+) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    Promise.resolve(handler(req as AuthenticatedRequest, res, next)).catch(next);
   };
 }

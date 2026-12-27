@@ -9,7 +9,10 @@
     "build": "vite build frontend --config frontend/vite.config.ts",
     "preview": "vite preview frontend --config frontend/vite.config.ts",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "db:export-sqlite": "tsx backend/scripts/export-sqlite-to-supabase.ts",
+    "db:push-supabase": "tsx backend/scripts/push-to-supabase.ts",
+    "test": "tsx --test frontend/src/shared/physicsRules.test.ts backend/server/aiRoutes.test.ts backend/server/aiService.test.ts backend/server/firstAdminSetup.test.ts backend/server/seed.test.ts backend/server/studyMaterialRoutes.test.ts"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
@@ -19,6 +22,7 @@
     "@types/multer": "^2.3.0",
     "@vitejs/plugin-react": "^6.1.1",
     "chart.js": "^4.6.3",
+    "cors": "^2.8.6",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "gsap": "^3.15.1",
@@ -30,13 +34,16 @@
     "motion": "^12.23.24",
     "multer": "^2.5.0",
     "pdfjs-dist": "^6.5.438",
+    "pg": "^8.23.1",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@types/cors": "^2.8.19",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",

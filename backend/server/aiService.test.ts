@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { buildPerformanceSnapshot, validateAiQuestion } from './aiService.ts';
+import { createTestDb } from './testDb.ts';
 
 function question(overrides: Record<string, unknown> = {}) {
   return {
@@ -64,8 +65,9 @@ test('AI formula matching answers are stored as left-to-right mappings', () => {
   assert.equal(result.pairs[0].id, 'pair-1');
 });
 
-test('performance snapshots aggregate completed SQLite records only', () => {
+test('performance snapshots aggregate completed PostgreSQL records only', async () => {
   const db = new DatabaseSync(':memory:');
+  const appDb = createTestDb(db);
   db.exec(`
     CREATE TABLE physics_units (id INTEGER PRIMARY KEY, unit_number INTEGER, name TEXT);
     CREATE TABLE challenge_sessions (
@@ -87,12 +89,12 @@ test('performance snapshots aggregate completed SQLite records only', () => {
     INSERT INTO student_answers VALUES (1, 1, 'correct', 1);
   `);
 
-  const snapshot = buildPerformanceSnapshot(db, {});
+  const snapshot = await buildPerformanceSnapshot(appDb, {});
   assert.equal(snapshot.recordCount, 1);
   assert.equal(snapshot.metrics.correctAnswers, 3);
   assert.equal(snapshot.metrics.averageAccuracyPct, 75);
   assert.deepEqual(snapshot.taggedTopicPerformance, [
     { topic: 'Forces', attempts: 1, accuracyPct: 100 },
   ]);
-  db.close();
+  await appDb.close();
 });

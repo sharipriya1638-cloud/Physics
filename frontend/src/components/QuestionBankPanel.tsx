@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Check, Plus, Trash2 } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, sharedApiClient } from '../api/client';
 import { MathText } from './MathText';
 import { ImportedQuestionReviewPanel } from './ImportedQuestionReviewPanel';
 import { CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
@@ -48,6 +48,10 @@ export function QuestionBankPanel({
   const [formCorrect, setFormCorrect] = useState('');
   const [formUnitText, setFormUnitText] = useState('');
   const [formExplanation, setFormExplanation] = useState('');
+  const [formDiagramUrl, setFormDiagramUrl] = useState('');
+  const [formDiagramUploadUrl, setFormDiagramUploadUrl] = useState('');
+  const [formDiagramName, setFormDiagramName] = useState('');
+  const [diagramUploading, setDiagramUploading] = useState(false);
   const [formMessage, setFormMessage] = useState('');
 
   useEffect(() => {
@@ -75,6 +79,23 @@ export function QuestionBankPanel({
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
     setFormMessage('');
+    if (diagramUploading) {
+      setFormMessage('Wait for the diagram upload to finish before saving.');
+      return;
+    }
+    const diagramUrl = formDiagramUrl.trim();
+    if (formCategory === 'numerical_challenge' && diagramUrl) {
+      try {
+        const parsedUrl = new URL(diagramUrl);
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+          setFormMessage('Diagram URL must use HTTP or HTTPS.');
+          return;
+        }
+      } catch {
+        setFormMessage('Enter a valid HTTP or HTTPS diagram URL.');
+        return;
+      }
+    }
     const opts =
       formCategory === 'true_false'
         ? ['True', 'False']
@@ -97,6 +118,10 @@ export function QuestionBankPanel({
           correctAnswer: formCorrect,
           expectedUnit: formUnitText,
           explanation: formExplanation,
+          imageUrl:
+            formCategory === 'numerical_challenge'
+              ? diagramUrl || formDiagramUploadUrl || undefined
+              : undefined,
           status: user.role === 'admin' ? 'published' : 'pending_approval',
         }),
       });
@@ -105,11 +130,52 @@ export function QuestionBankPanel({
       setFormCorrect('');
       setFormExplanation('');
       setFormDashboardLabel('none');
+      setFormDiagramUrl('');
+      setFormDiagramUploadUrl('');
+      setFormDiagramName('');
       setShowCreate(false);
       setFormMessage('Question saved successfully.');
       loadQuestions();
     } catch (err) {
       setFormMessage(err instanceof Error ? err.message : 'Unable to save question');
+    }
+  };
+
+  const handleDiagramFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    event.currentTarget.value = '';
+    setFormMessage('');
+
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setFormMessage('Choose a PNG, JPEG, or WebP diagram image.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setFormMessage('Diagram images must be 2 MB or smaller.');
+      return;
+    }
+
+    const uploadForm = new FormData();
+    uploadForm.append('file', file);
+    uploadForm.append('category', 'numerical_challenge');
+    setDiagramUploading(true);
+    setFormDiagramUrl('');
+    setFormDiagramUploadUrl('');
+    setFormDiagramName('');
+    try {
+      const result = await apiRequest<{ imageUrl: string }>('/api/questions/diagram-upload', {
+        method: 'POST',
+        body: uploadForm,
+      });
+      if (!result.imageUrl) throw new Error('Diagram upload did not return an image URL.');
+      setFormDiagramUploadUrl(sharedApiClient.resolveUrl(result.imageUrl));
+      setFormDiagramName(file.name);
+    } catch (error) {
+      setFormMessage(error instanceof Error ? error.message : 'Unable to upload the diagram image.');
+    } finally {
+      setDiagramUploading(false);
     }
   };
 
@@ -197,7 +263,15 @@ export function QuestionBankPanel({
                 <label className="block mb-1 font-medium">Category</label>
                 <select
                   value={formCategory}
-                  onChange={(e) => setFormCategory(e.target.value as ChallengeCategory)}
+                  onChange={(e) => {
+                    const nextCategory = e.target.value as ChallengeCategory;
+                    setFormCategory(nextCategory);
+                    if (nextCategory !== 'numerical_challenge') {
+                      setFormDiagramUrl('');
+                      setFormDiagramUploadUrl('');
+                      setFormDiagramName('');
+                    }
+                  }}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
                 >
                   {(Object.keys(CHALLENGE_CATEGORY_LABELS) as ChallengeCategory[]).map((c) => (
@@ -304,8 +378,63 @@ export function QuestionBankPanel({
             />
           </div>
 
+          {formCategory === 'numerical_challenge' && (
+            <div className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-700 p-4">
+              <div>
+                <label className="block mb-1 font-medium">Question Diagram (optional)</label>
+                <input
+                  key={`${formCategory}-${formDiagramName}`}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={diagramUploading}
+                  onChange={handleDiagramFileChange}
+                  className="block w-full"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Upload a PNG, JPEG, or WebP image up to 2 MB, or enter an image URL below.
+                  Diagrams are shown only on numerical challenge questions.
+                </p>
+                {diagramUploading && (
+                  <p role="status" className="mt-1 text-[11px] font-semibold text-cyan-600">
+                    Uploading diagram…
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block mb-1 font-medium" htmlFor="question-diagram-url">
+                  Or Diagram URL
+                </label>
+                <input
+                  id="question-diagram-url"
+                  type="url"
+                  value={formDiagramUrl}
+                  onChange={(e) => {
+                    setFormDiagramUrl(e.target.value);
+                    setFormDiagramUploadUrl('');
+                    setFormDiagramName('');
+                  }}
+                  placeholder="https://example.com/diagram.png"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                />
+              </div>
+              {(formDiagramUploadUrl || formDiagramUrl) && (
+                <div className="space-y-1">
+                  {formDiagramName && (
+                    <p className="text-[11px] text-slate-500">Selected: {formDiagramName}</p>
+                  )}
+                  <img
+                    src={formDiagramUrl.trim() || formDiagramUploadUrl}
+                    alt="Numerical question diagram preview"
+                    className="max-h-48 rounded-lg border border-slate-200 object-contain dark:border-slate-700"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="submit"
+            disabled={diagramUploading}
             className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold"
           >
             {user.role === 'admin' ? 'Publish Question' : 'Submit for Approval'}
@@ -375,6 +504,13 @@ export function QuestionBankPanel({
                 <div className="text-sm font-medium">
                   <MathText text={q.prompt} />
                 </div>
+                {q.category === 'numerical_challenge' && q.imageUrl && (
+                  <img
+                    src={q.imageUrl}
+                    alt={`Diagram for question ${q.id}`}
+                    className="mt-2 max-h-36 rounded-lg border border-slate-200 object-contain dark:border-slate-700"
+                  />
+                )}
                 <div className="text-xs text-emerald-600 dark:text-emerald-400">
                   Answer: {q.correctAnswer} {q.expectedUnit ?? ''}
                 </div>
