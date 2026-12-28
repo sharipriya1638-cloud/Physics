@@ -4,6 +4,7 @@ import {
   SEED_QUESTIONS,
   SEED_UNITS,
   SEED_YEARS,
+  FORMULA_CHALLENGE_QUESTIONS,
   REFERENCE_EQUATION_QUESTIONS,
   REFERENCE_FORMULA_QUESTIONS,
   SOUND_DOCX_QUESTIONS,
@@ -512,6 +513,7 @@ export async function applyPhysicsChallengeQuestionsMigration(db: AppDatabase): 
   });
 }
 
+<<<<<<< HEAD
 export async function applyPhysicsReferenceMigration(db: AppDatabase): Promise<void> {
   const migrationId = 'import-physics-arena-formula-equation-reference-v1';
   if (
@@ -519,6 +521,17 @@ export async function applyPhysicsReferenceMigration(db: AppDatabase): Promise<v
   ) {
     return;
   }
+=======
+export function applyPhysicsReferenceMigration(db: DatabaseSync): void {
+  const migrationId = 'import-physics-arena-formula-equation-reference-v3';
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS content_migrations (
+      migration_id TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `);
+  if (db.prepare('SELECT 1 FROM content_migrations WHERE migration_id = ?').get(migrationId)) return;
+>>>>>>> 4de4f6f (Updated Physics Arena project)
 
   const years = await db.query<{ id: number; code: string }>(
     'SELECT id, code FROM academic_years ORDER BY sort_order, id'
@@ -534,6 +547,7 @@ export async function applyPhysicsReferenceMigration(db: AppDatabase): Promise<v
   );
   if (units.length === 0) return;
 
+<<<<<<< HEAD
   const faculty = await db.queryOne<{ id: number }>(
     `SELECT id FROM users WHERE role = 'faculty' ORDER BY id LIMIT 1`
   );
@@ -541,6 +555,19 @@ export async function applyPhysicsReferenceMigration(db: AppDatabase): Promise<v
     `SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`
   );
   const referenceQuestions = [...REFERENCE_EQUATION_QUESTIONS, ...REFERENCE_FORMULA_QUESTIONS];
+=======
+  const faculty = db.prepare(`SELECT id FROM users WHERE role = 'faculty' ORDER BY id LIMIT 1`).get() as
+    | { id: number }
+    | undefined;
+  const admin = db.prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`).get() as
+    | { id: number }
+    | undefined;
+  const referenceQuestions = [
+    ...REFERENCE_EQUATION_QUESTIONS,
+    ...REFERENCE_FORMULA_QUESTIONS,
+    ...FORMULA_CHALLENGE_QUESTIONS,
+  ];
+>>>>>>> 4de4f6f (Updated Physics Arena project)
 
   await db.transaction(async (tx) => {
     for (const question of referenceQuestions) {

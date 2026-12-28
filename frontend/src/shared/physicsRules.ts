@@ -1,6 +1,9 @@
 import type { ChallengeCategory, Difficulty, ParsedDocumentQuestion } from './types.ts';
 
 export const ALLOWED_QUESTION_COUNTS = [10, 15, 20, 25, 50] as const;
+export const NUMERICAL_CHALLENGE_TIMER_OPTIONS = [15, 30, 45, 60] as const;
+export const COINS_PER_CORRECT_ANSWER = 10;
+export const NUMERICAL_HINT_COST = 50;
 
 export const CHALLENGE_CATEGORY_LABELS: Record<ChallengeCategory, string> = {
   physics_quiz: 'Physics Quiz',

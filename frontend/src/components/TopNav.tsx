@@ -13,7 +13,8 @@ import {
   UserRound,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
-import type { AuthUser } from '../shared/types';
+import { CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
+import type { AuthUser, ChallengeCategory } from '../shared/types';
 
 export type AppSection =
   | 'dashboard'
@@ -30,6 +31,7 @@ export type AppSection =
 interface TopNavProps {
   user: AuthUser;
   activeSection: AppSection;
+  selectedCategoryTitle: string;
   isDailyEquationActive?: boolean;
   onNavigate: (section: AppSection) => void;
   onSelectCategory?: (category: 'physics_quiz' | 'equation_challenge' | 'numerical_challenge') => void;
@@ -50,6 +52,7 @@ interface TopNavProps {
 export function TopNav({
   user,
   activeSection,
+  selectedCategoryTitle,
   isDailyEquationActive = false,
   onNavigate,
   onSelectCategory,
@@ -106,6 +109,8 @@ export function TopNav({
     faculty: 'Faculty portal',
     admin: 'Admin portal',
   };
+  const pageTitle =
+    activeSection === 'configure' ? selectedCategoryTitle : pageLabels[activeSection];
 
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -256,8 +261,8 @@ export function TopNav({
             <span className="font-display text-sm font-black text-white">PHYSICS ARENA</span>
           </button>
           <div className="hidden lg:block">
-            <div className="text-[10px] text-[#A99ABF]">PHYSICS ARENA <span className="px-1 text-cyan-400">/</span> {pageLabels[activeSection]}</div>
-            <div className="text-sm font-bold text-white">{pageLabels[activeSection]}</div>
+            <div className="text-[10px] text-[#A99ABF]">PHYSICS ARENA <span className="px-1 text-cyan-400">/</span> {pageTitle}</div>
+            <div className="text-sm font-bold text-white">{pageTitle}</div>
           </div>
           <form onSubmit={handleSearch} role="search" className="ml-auto mr-3 hidden min-w-48 max-w-xs flex-1 xl:flex">
             <label htmlFor="arena-navigation-search" className="sr-only">Search Physics Arena sections</label>

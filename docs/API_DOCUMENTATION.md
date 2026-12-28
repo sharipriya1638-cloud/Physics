@@ -23,10 +23,11 @@ All clients (Web, Installable PWA, Mobile, and Desktop) connect to the same cent
 | `POST` | `/api/v1/auth/reset-password` | Public | Resets student password using `userCode`, `registerNumber`, and `dob`. |
 | `GET` | `/api/v1/auth/me` | Bearer | Returns the authenticated user profile. |
 | `GET` | `/api/v1/academics/overview` | Bearer | Academic years, visible Physics units (admins also receive hidden units), and challenge timer/count settings. |
-| `GET` | `/api/v1/student/dashboard` | Bearer | Student profile, points, streaks (`Asia/Kolkata`), daily challenges, leaderboards, videos, announcements. |
+| `GET` | `/api/v1/student/dashboard` | Bearer | Student profile, points, coin balance, streaks (`Asia/Kolkata`), daily challenges, leaderboards, videos, announcements. |
 | `POST` | `/api/v1/challenges/start` | Bearer | Starts a server-tracked challenge session (`10 | 15 | 20 | 25 | 50` questions, `10s–50s` per question). |
 | `POST` | `/api/v1/challenges/start-daily` | Bearer | Starts one of the 4 Daily Challenges (`question`, `equation`, `numerical`, `five_quiz`). |
-| `POST` | `/api/v1/challenges/:sessionId/submit` | Bearer | Validates elapsed time & grades answers transactionally on the server. |
+| `POST` | `/api/v1/challenges/:sessionId/hint` | Bearer | Purchases a Numerical Challenge formula hint for 50 coins per question; repeat requests for the same question do not charge again. Formula Challenge hints are free. |
+| `POST` | `/api/v1/challenges/:sessionId/submit` | Bearer | Validates elapsed time, grades answers, and awards 10 coins per correct answer in eligible challenges transactionally. |
 | `GET` | `/api/v1/offline/pack` | Bearer | Downloads published practice questions & unit study materials for offline play. |
 | `POST` | `/api/v1/sync/offline-challenges` | Bearer | Idempotent batch sync for offline attempts using `clientSubmissionId`. |
 | `GET` | `/api/v1/leaderboards` | Bearer | College, academic year, unit, weekly, and monthly rankings. |

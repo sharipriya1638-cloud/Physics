@@ -8,6 +8,8 @@ export type ChallengeCategory =
   | 'match_formula'
   | 'abbreviation';
 
+export type ChallengeMode = 'formula';
+
 export type Difficulty = 'easy' | 'medium' | 'difficult' | 'mixed';
 
 export type QuestionStatus = 'draft' | 'pending_approval' | 'published';
@@ -128,6 +130,7 @@ export interface QuestionRecord {
 
 export interface ChallengeConfig {
   category: ChallengeCategory;
+  challengeMode?: ChallengeMode;
   academicYearId: number;
   unitId: number | 'all';
   difficulty: Difficulty;
@@ -155,6 +158,7 @@ export interface ChallengeQuestionClient {
 export interface ChallengeSessionStartResponse {
   sessionId: number;
   category: ChallengeCategory;
+  challengeMode?: ChallengeMode;
   dailyType?: ChallengeConfig['dailyType'];
   academicYearName: string;
   unitName: string;
@@ -204,6 +208,7 @@ export interface ChallengeResultSummary {
   academicMarks: number;
   maxAcademicMarks: number;
   pointsAwarded: number;
+  coinsEarned?: number;
   dailyBonusPoints: number;
   accuracyPct: number;
   timeTakenSeconds: number;
@@ -237,6 +242,7 @@ export interface StudentDashboardData {
     academicYearId: number;
     academicYearName: string;
     totalPoints: number;
+    coins: number;
     todayPoints: number;
     weeklyPoints: number;
     monthlyPoints: number;

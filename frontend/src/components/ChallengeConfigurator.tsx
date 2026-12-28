@@ -1,16 +1,22 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Play } from 'lucide-react';
-import { ALLOWED_QUESTION_COUNTS, CHALLENGE_CATEGORY_LABELS } from '../shared/physicsRules';
+import {
+  ALLOWED_QUESTION_COUNTS,
+  CHALLENGE_CATEGORY_LABELS,
+  NUMERICAL_CHALLENGE_TIMER_OPTIONS,
+} from '../shared/physicsRules';
 import type {
   AcademicYear,
   ChallengeCategory,
   ChallengeConfig,
+  ChallengeMode,
   Difficulty,
   PhysicsUnit,
 } from '../shared/types';
 
 interface ChallengeConfiguratorProps {
   initialCategory: ChallengeCategory;
+  challengeMode?: ChallengeMode;
   defaultYearId: number;
   years: AcademicYear[];
   units: PhysicsUnit[];
@@ -28,6 +34,7 @@ interface ChallengeConfiguratorProps {
 
 export function ChallengeConfigurator({
   initialCategory,
+  challengeMode,
   defaultYearId,
   years,
   units,
@@ -40,7 +47,10 @@ export function ChallengeConfigurator({
   const defaultTimerSeconds =
     initialCategory === 'physics_quiz' ? 15 : permittedSettings?.defaultTimerSeconds ?? 15;
   const category = initialCategory;
-  const timerSeconds = defaultTimerSeconds;
+  const [numericalTimerSeconds, setNumericalTimerSeconds] =
+    useState<(typeof NUMERICAL_CHALLENGE_TIMER_OPTIONS)[number]>(15);
+  const timerSeconds =
+    category === 'numerical_challenge' ? numericalTimerSeconds : defaultTimerSeconds;
   const [academicYearId, setAcademicYearId] = useState<number>(defaultYearId || years[0]?.id || 1);
   const [unitId, setUnitId] = useState<number | 'all'>('all');
   const [difficulty, setDifficulty] = useState<Difficulty>('mixed');
@@ -179,6 +189,31 @@ export function ChallengeConfigurator({
                 ))}
               </div>
             </div>
+
+            {category === 'numerical_challenge' && (
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  5. Time per Question
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {NUMERICAL_CHALLENGE_TIMER_OPTIONS.map((seconds) => (
+                    <button
+                      key={seconds}
+                      type="button"
+                      aria-pressed={numericalTimerSeconds === seconds}
+                      onClick={() => setNumericalTimerSeconds(seconds)}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-mono font-bold border transition-colors ${
+                        numericalTimerSeconds === seconds
+                          ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      {seconds}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -199,7 +234,9 @@ export function ChallengeConfigurator({
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-slate-500 dark:text-slate-400">Category</dt>
-              <dd className="font-semibold text-right">{CHALLENGE_CATEGORY_LABELS[category]}</dd>
+              <dd className="font-semibold text-right">
+                {challengeMode === 'formula' ? 'Formula Challenge' : CHALLENGE_CATEGORY_LABELS[category]}
+              </dd>
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-slate-500 dark:text-slate-400">Difficulty</dt>
@@ -228,6 +265,7 @@ export function ChallengeConfigurator({
             onClick={() =>
               onStart({
                 category,
+                challengeMode,
                 academicYearId,
                 unitId,
                 difficulty,
