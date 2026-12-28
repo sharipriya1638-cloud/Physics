@@ -178,8 +178,9 @@ export function getDb(): AppDatabase {
   const connectionString = process.env.DATABASE_URL?.trim();
   if (!connectionString) {
     throw new Error(
-      'DATABASE_URL is not configured. Set your Supabase PostgreSQL connection string in backend/.env ' +
-        'or environment variables (Project Settings -> Database -> Connection string).'
+      'DATABASE_URL is missing. Copy backend/.env.example to backend/.env, then set DATABASE_URL ' +
+        'to the full PostgreSQL connection URI from Supabase Dashboard -> Project Settings -> Database -> Connection string ' +
+        '(format: postgresql://user:password@host:port/database). Do not use the Supabase API URL or an API key.'
     );
   }
   dbInstance = createPostgresDb(connectionString);

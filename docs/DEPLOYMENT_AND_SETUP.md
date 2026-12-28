@@ -31,11 +31,24 @@ Copy `backend/.env.example` to `backend/.env` and configure secrets on the serve
 - **Admin**: `ADMIN001` (demo seed only; an empty database requires the one-time setup passcode `ADMIN_DEFAULT_PASSCODE` and creates a new admin password)
 
 ## 4. Localhost Execution
-```bash
+From the repository root, create `backend/.env` from the backend template, then edit
+it and replace the `DATABASE_URL` template with the real PostgreSQL connection URI
+from your Supabase project's **Project Settings → Database → Connection string**.
+Keep the URI private; do not commit it or put it in a frontend environment file.
+
+```powershell
+if (-not (Test-Path backend\.env)) {
+  Copy-Item backend\.env.example backend\.env
+} else {
+  Write-Output 'backend\.env already exists; edit it in place and preserve its other settings.'
+}
 npm install
-cp .env.example .env
 npm run dev
 ```
+
+Before starting the server for the first time, apply
+`supabase/migrations/0001_initial_schema.sql` in the Supabase SQL Editor, or set
+`AUTO_RUN_MIGRATIONS=true` in `backend/.env`.
 Open `http://localhost:3000`.
 
 The server seeds demonstration users and content when the database has no academic years. After an intentional full reset, `backend/data/.seed-disabled` keeps that database empty; remove the marker only if you want demo data seeded again. New videos are saved as drafts and remain hidden from students until an admin publishes them.

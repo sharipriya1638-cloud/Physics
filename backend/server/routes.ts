@@ -2060,7 +2060,11 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
   );
 
   // ==================== QUESTIONS MANAGEMENT (FACULTY + ADMIN) ====================
-  app.get('/api/questions', requireAuth, requireRole(['admin', 'faculty']), (req: AuthenticatedRequest, res) => {
+  app.get(
+    '/api/questions',
+    requireAuth,
+    requireRole(['admin', 'faculty']),
+    asyncRoute(async (req: AuthenticatedRequest, res) => {
     const category = req.query.category ? String(req.query.category) : '';
     const academicYearId = req.query.academicYearId ? Number(req.query.academicYearId) : 0;
     const unitId = req.query.unitId ? Number(req.query.unitId) : 0;
@@ -2790,7 +2794,11 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
     }
   });
 
-  app.put('/api/admin/units/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  app.put(
+    '/api/admin/units/:id',
+    requireAuth,
+    requireRole(['admin']),
+    asyncRoute(async (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id <= 0) {
       res.status(400).json({ error: 'Select a valid unit.' });
