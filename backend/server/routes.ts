@@ -31,6 +31,13 @@ import { authenticateAdminWithSupabase } from './supabaseAuth.ts';
 import { registerAiAdminRoutes } from './aiRoutes.ts';
 import { registerStudyMaterialRoutes } from './studyMaterialRoutes.ts';
 import {
+  getProjectSyncSnapshot,
+  ProjectSyncError,
+  pullProjectMain,
+  pushProjectMain,
+  refreshProjectSync,
+} from './projectSync.ts';
+import {
   ALLOWED_QUESTION_COUNTS,
   calculateTimedChallengeScore,
   COINS_PER_CORRECT_ANSWER,
@@ -63,6 +70,12 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 });
 const questionDiagramDirectory = path.resolve(process.cwd(), 'backend', 'data', 'question-diagrams');
+
+function sendProjectSyncError(error: unknown, res: Response): boolean {
+  if (!(error instanceof ProjectSyncError)) return false;
+  res.status(error.statusCode).json({ error: error.message });
+  return true;
+}
 
 async function getSystemChallengeSettings(db: DbClient) {
   const row = await db.queryOne<{ value_json: string }>(
@@ -102,6 +115,21 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
   const requireAuth = createAuthMiddleware((id) => getAuthUserById(db, id));
   registerAiAdminRoutes(app, db, requireAuth);
   registerStudyMaterialRoutes(app, db, requireAuth);
+  const loadProjectActivity = async (refresh = false) => {
+    const [project, activity] = await Promise.all([
+      refresh ? refreshProjectSync() : getProjectSyncSnapshot(),
+      db.query(
+        `SELECT al.id, al.action,
+                COALESCE(NULLIF(al.details, ''), al.action) AS description,
+                al.created_at, u.name AS member_name, u.user_code
+         FROM audit_logs al
+         LEFT JOIN users u ON u.id = al.user_id
+         ORDER BY al.id DESC
+         LIMIT 12`
+      ),
+    ]);
+    return { ...project, activity };
+  };
 
   // ==================== AUTHENTICATION ====================
   app.get(
@@ -793,7 +821,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
           }))
         : [];
 
-<<<<<<< HEAD
       const [weeklyLeaderboard, monthlyLeaderboard] = await Promise.all([
         queryLeaderboard(db, { scope: 'weekly', currentUserId: user.id }),
         queryLeaderboard(db, { scope: 'monthly', currentUserId: user.id }),
@@ -815,36 +842,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
           leaderboardRank: myRankEntry?.rank ?? 1,
           currentStreak: Number(profileRow?.current_streak ?? 0),
           longestStreak: Number(profileRow?.longest_streak ?? 0),
-=======
-    res.json({
-      profile: {
-        name: user.name,
-        registerNumber: user.registerNumber ?? 'N/A',
-        userCode: user.userCode,
-        academicYearId: user.academicYearId ?? 1,
-        academicYearName: user.academicYearName ?? 'UG First Year',
-        totalPoints: Number(profileRow?.total_points ?? 0),
-        coins: Number(profileRow?.coins ?? 500),
-        todayPoints: todayPts,
-        weeklyPoints: weeklyPts,
-        monthlyPoints: monthlyPts,
-        completedChallenges: Number(profileRow?.total_challenges ?? 0),
-        accuracyPct,
-        leaderboardRank: myRankEntry?.rank ?? 1,
-        currentStreak: Number(profileRow?.current_streak ?? 0),
-        longestStreak: Number(profileRow?.longest_streak ?? 0),
-      },
-      categoryStreaks,
-      achievements,
-      daily: {
-        kolkataDate: todayKey,
-        items: dailyItems,
-        equationOfTheDay: {
-          title: eqOfDay.title || 'Equation of the Day',
-          formulaLatex: eqOfDay.formulaLatex || 'E^2 = (pc)^2 + (m_0 c^2)^2',
-          meaning: eqOfDay.questionPreview || 'Relativistic energy-momentum invariant relation.',
-          unitName: user.academicYearName ?? 'Department Core',
->>>>>>> 4de4f6f (Updated Physics Arena project)
         },
         categoryStreaks,
         achievements,
@@ -909,7 +906,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
   );
 
   // ==================== CHALLENGES ====================
-<<<<<<< HEAD
   app.post(
     '/api/challenges/start',
     requireAuth,
@@ -936,79 +932,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
       if (!validCategories.includes(category)) {
         res.status(400).json({ error: 'Invalid challenge category.' });
         return;
-=======
-  app.post('/api/challenges/start', requireAuth, (req: AuthenticatedRequest, res) => {
-    const {
-      category,
-      academicYearId,
-      unitId,
-      difficulty,
-      questionCount,
-      timerSeconds,
-      challengeMode,
-    } = req.body as {
-      category: ChallengeCategory;
-      academicYearId: number;
-      unitId: number | 'all';
-      difficulty: Difficulty;
-      questionCount: number;
-      timerSeconds: number;
-      challengeMode?: string;
-    };
-
-    const settings = getSystemChallengeSettings(db);
-    const validCategories: ChallengeCategory[] = [
-      'physics_quiz',
-      'equation_challenge',
-      'numerical_challenge',
-      'true_false',
-      'match_formula',
-      'abbreviation',
-    ];
-    if (!validCategories.includes(category)) {
-      res.status(400).json({ error: 'Invalid challenge category.' });
-      return;
-    }
-    if (challengeMode !== undefined && (challengeMode !== 'formula' || category !== 'equation_challenge')) {
-      res.status(400).json({ error: 'Formula Challenge mode is only valid for equation challenges.' });
-      return;
-    }
-    const count = ALLOWED_QUESTION_COUNTS.includes(questionCount as 10 | 15 | 20 | 25 | 50)
-      ? questionCount
-      : 10;
-    let timer: number;
-    if (category === 'numerical_challenge') {
-      const requestedTimer = Number(timerSeconds ?? 15);
-      if (!NUMERICAL_CHALLENGE_TIMER_OPTIONS.some((option) => option === requestedTimer)) {
-        res.status(400).json({ error: 'Numeric Challenge time must be 15, 30, 45, or 60 seconds.' });
-        return;
-      }
-      timer = requestedTimer;
-    } else {
-      timer = Math.max(
-        Number(settings.minTimerSeconds ?? 10),
-        Math.min(Number(settings.maxTimerSeconds ?? 50), Number(timerSeconds || settings.defaultTimerSeconds || 15))
-      );
-    }
-
-    const yearRow = db
-      .prepare('SELECT id, name FROM academic_years WHERE id = ?')
-      .get(Number(academicYearId)) as { id: number; name: string } | undefined;
-    if (!yearRow) {
-      res.status(400).json({ error: 'Selected academic year not found.' });
-      return;
-    }
-
-    let unitName = 'All Units';
-    let numericUnitId: number | null = null;
-    if (unitId !== 'all' && unitId !== undefined && unitId !== null) {
-      const unitRow = db
-        .prepare('SELECT id, name FROM physics_units WHERE id = ?')
-        .get(Number(unitId)) as { id: number; name: string } | undefined;
-      if (unitRow) {
-        numericUnitId = unitRow.id;
-        unitName = unitRow.name;
->>>>>>> 4de4f6f (Updated Physics Arena project)
       }
       const count = ALLOWED_QUESTION_COUNTS.includes(questionCount as 10 | 15 | 20 | 25 | 50)
         ? questionCount
@@ -1021,7 +944,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         )
       );
 
-<<<<<<< HEAD
       const yearRow = await db.queryOne<{ id: number; name: string }>(
         'SELECT id, name FROM academic_years WHERE id = $1',
         [Number(academicYearId)]
@@ -1030,16 +952,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         res.status(400).json({ error: 'Selected academic year not found.' });
         return;
       }
-=======
-    // Tiered random selection from question bank:
-    // 1) Exact match (year + unit + category + difficulty)
-    // 2) Same year + category (any unit / difficulty)
-    // 3) Same category across department to satisfy requested question count cleanly
-    const selectedIds = new Set<number>();
-    const pickedRows: Array<Record<string, unknown>> = [];
-    const formulaQuestionFilter =
-      challengeMode === 'formula' ? " AND subtype LIKE 'Formula Challenge%'" : '';
->>>>>>> 4de4f6f (Updated Physics Arena project)
 
       let unitName = 'All Units';
       let numericUnitId: number | null = null;
@@ -1054,7 +966,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         }
       }
 
-<<<<<<< HEAD
       const selectedIds = new Set<number>();
       const pickedRows: Array<Record<string, unknown>> = [];
 
@@ -1099,59 +1010,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         [category, Number(yearRow.id)]
       );
       await addPool(`SELECT * FROM questions WHERE status = 'published' AND category = $1`, [
-=======
-    if (numericUnitId && difficulty !== 'mixed') {
-      addPool(
-        `SELECT * FROM questions WHERE status = 'published' AND category = ? AND academic_year_id = ? AND unit_id = ? AND difficulty = ?${formulaQuestionFilter}`,
-        [category, yearRow.id, numericUnitId, difficulty]
-      );
-    }
-    if (numericUnitId) {
-      addPool(
-        `SELECT * FROM questions WHERE status = 'published' AND category = ? AND academic_year_id = ? AND unit_id = ?${formulaQuestionFilter}`,
-        [category, yearRow.id, numericUnitId]
-      );
-    }
-    if (difficulty !== 'mixed') {
-      addPool(
-        `SELECT * FROM questions WHERE status = 'published' AND category = ? AND academic_year_id = ? AND difficulty = ?${formulaQuestionFilter}`,
-        [category, yearRow.id, difficulty]
-      );
-    }
-    addPool(
-      `SELECT * FROM questions WHERE status = 'published' AND category = ? AND academic_year_id = ?${formulaQuestionFilter}`,
-      [category, yearRow.id]
-    );
-    addPool(
-      `SELECT * FROM questions WHERE status = 'published' AND category = ?${formulaQuestionFilter}`,
-      [category]
-    );
-
-    if (pickedRows.length === 0) {
-      res.status(404).json({
-        error:
-          challengeMode === 'formula'
-            ? 'No published formula questions are available yet.'
-            : 'No published questions available for this challenge category yet.',
-      });
-      return;
-    }
-
-    const finalQuestions = shuffleArray(pickedRows).slice(0, count);
-    const questionIds = finalQuestions.map((q) => Number(q.id));
-
-    const insertRes = db
-      .prepare(
-        `INSERT INTO challenge_sessions (
-          user_id, academic_year_id, unit_id, category, difficulty, question_count, timer_seconds,
-          is_daily, question_ids_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
-      )
-      .run(
-        req.authUser!.id,
-        yearRow.id,
-        numericUnitId,
->>>>>>> 4de4f6f (Updated Physics Arena project)
         category,
       ]);
 
@@ -1217,27 +1075,11 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         return;
       }
 
-<<<<<<< HEAD
       const alreadyDone = await db.queryOne(
         `SELECT id FROM points_transactions
          WHERE user_id = $1 AND daily_challenge_id = $2 AND kolkata_date = $3::date`,
         [req.authUser!.id, Number(daily.id), todayKey]
       );
-=======
-    res.json({
-      sessionId,
-      category,
-      challengeMode,
-      academicYearName: yearRow.name,
-      unitName,
-      difficulty,
-      questionCount: finalQuestions.length,
-      timerSeconds: timer,
-      startedAt: sessionRow.started_at,
-      questions: finalQuestions.map(mapQuestionForClient),
-    });
-  });
->>>>>>> 4de4f6f (Updated Physics Arena project)
 
       if (alreadyDone) {
         res.status(409).json({ error: 'You have already completed this daily challenge today.' });
@@ -1312,7 +1154,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         return;
       }
 
-<<<<<<< HEAD
       const session = await db.queryOne<{
         status: string;
         question_ids_json: string;
@@ -1321,117 +1162,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         'SELECT status, question_ids_json, timer_seconds FROM challenge_sessions WHERE id = $1 AND user_id = $2',
         [sessionId, user.id]
       );
-=======
-  app.post('/api/challenges/:sessionId/hint', requireAuth, (req: AuthenticatedRequest, res) => {
-    const sessionId = Number(req.params.sessionId);
-    const questionId = Number(req.body?.questionId);
-    const user = req.authUser!;
-
-    if (user.role !== 'student') {
-      res.status(403).json({ error: 'Only students can purchase numerical challenge hints.' });
-      return;
-    }
-    if (!Number.isSafeInteger(sessionId) || !Number.isSafeInteger(questionId) || questionId <= 0) {
-      res.status(400).json({ error: 'A valid challenge and question are required.' });
-      return;
-    }
-
-    const session = db
-      .prepare(
-        'SELECT status, category, question_ids_json FROM challenge_sessions WHERE id = ? AND user_id = ?'
-      )
-      .get(sessionId, user.id) as
-      | { status: string; category: string; question_ids_json: string }
-      | undefined;
-    if (!session) {
-      res.status(404).json({ error: 'Challenge session not found.' });
-      return;
-    }
-    const questionIds = JSON.parse(session.question_ids_json) as number[];
-    if (
-      session.status !== 'in_progress' ||
-      session.category !== 'numerical_challenge' ||
-      !questionIds.includes(questionId)
-    ) {
-      res.status(400).json({ error: 'Paid hints are only available for an active Numerical Challenge question.' });
-      return;
-    }
-
-    const formulaQuestion = db
-      .prepare(
-        `SELECT id FROM questions
-         WHERE id = ? AND category = 'numerical_challenge'
-           AND formula_latex IS NOT NULL AND trim(formula_latex) <> ''`
-      )
-      .get(questionId);
-    if (!formulaQuestion) {
-      res.status(400).json({ error: 'This question does not have a Numerical Challenge formula hint.' });
-      return;
-    }
-
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const profile = db
-        .prepare('SELECT coins FROM student_profiles WHERE user_id = ?')
-        .get(user.id) as { coins: number } | undefined;
-      if (!profile) {
-        db.exec('ROLLBACK');
-        res.status(404).json({ error: 'Student coin balance not found.' });
-        return;
-      }
-
-      const existingPurchase = db
-        .prepare('SELECT 1 FROM challenge_hint_purchases WHERE session_id = ? AND question_id = ?')
-        .get(sessionId, questionId);
-      if (existingPurchase) {
-        db.exec('COMMIT');
-        res.json({ coinsBalance: Number(profile.coins), alreadyPurchased: true });
-        return;
-      }
-      if (Number(profile.coins) < NUMERICAL_HINT_COST) {
-        db.exec('ROLLBACK');
-        res.status(402).json({
-          error: `You need ${NUMERICAL_HINT_COST} coins to use this hint.`,
-          coinsBalance: Number(profile.coins),
-        });
-        return;
-      }
-
-      db.prepare('UPDATE student_profiles SET coins = coins - ? WHERE user_id = ?').run(
-        NUMERICAL_HINT_COST,
-        user.id
-      );
-      db.prepare(
-        `INSERT INTO challenge_hint_purchases (user_id, session_id, question_id, coins_spent)
-         VALUES (?, ?, ?, ?)`
-      ).run(user.id, sessionId, questionId, NUMERICAL_HINT_COST);
-
-      const coinsBalance = Number(
-        (db.prepare('SELECT coins FROM student_profiles WHERE user_id = ?').get(user.id) as { coins: number }).coins
-      );
-      db.exec('COMMIT');
-      res.json({ coinsBalance, alreadyPurchased: false });
-    } catch (error) {
-      db.exec('ROLLBACK');
-      res.status(500).json({
-        error: error instanceof Error ? error.message : 'Unable to purchase the hint.',
-      });
-    }
-  });
-
-  app.post('/api/challenges/:sessionId/answer-preview', requireAuth, (req: AuthenticatedRequest, res) => {
-    const sessionId = Number(req.params.sessionId);
-    const questionId = Number(req.body?.questionId);
-    const user = req.authUser!;
-    const selectedAnswer =
-      typeof req.body?.selectedAnswer === 'string' ? req.body.selectedAnswer.trim() : '';
-    const selectedUnit =
-      typeof req.body?.selectedUnit === 'string' ? req.body.selectedUnit.trim() : undefined;
-    if (!Number.isSafeInteger(sessionId) || !Number.isSafeInteger(questionId) || !selectedAnswer) {
-      res.status(400).json({ error: 'A valid question and answer are required.' });
-      return;
-    }
->>>>>>> 4de4f6f (Updated Physics Arena project)
 
       if (!session) {
         res.status(404).json({ error: 'Challenge session not found.' });
@@ -1570,119 +1300,10 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         res.status(404).json({ error: 'Challenge session not found.' });
         return;
       }
-<<<<<<< HEAD
       if (session.status !== 'in_progress') {
         res.status(409).json({
           error: 'Challenge already submitted. Duplicate scoring is blocked.',
         });
-=======
-
-
-    }
-
-    const startedMs = new Date(String(session.started_at) + 'Z').getTime();
-    const serverElapsed = Math.max(1, Math.round((Date.now() - startedMs) / 1000));
-    const maxPossibleSeconds = questionIds.length * Number(session.timer_seconds) + 15;
-    const validatedTimeTaken = Math.min(serverElapsed, maxPossibleSeconds);
-
-    const placeholders = questionIds.map(() => '?').join(',');
-    const questionRows = db
-      .prepare(`SELECT * FROM questions WHERE id IN (${placeholders})`)
-      .all(...questionIds) as Array<Record<string, unknown>>;
-    const questionById = new Map<number, Record<string, unknown>>(
-      questionRows.map((q) => [Number(q.id), q])
-    );
-
-    const statuses: Array<'correct' | 'wrong' | 'unanswered'> = [];
-    const reviewItems: Array<{
-      questionId: number;
-      prompt: string;
-      category: ChallengeCategory;
-      selectedAnswer: string;
-      correctAnswer: string;
-      answerStatus: 'correct' | 'wrong' | 'unanswered';
-      pointsEarned: number;
-      formulaLatex?: string;
-      explanation: string;
-      stepByStep?: string[];
-      timeSpentSeconds: number;
-    }> = [];
-
-    for (const qId of questionIds) {
-      const q = questionById.get(qId);
-      if (!q) continue;
-      const submitted = answerMap.get(qId);
-      const selectedRaw = submitted?.selectedAnswer ?? '';
-      const qCat = q.category as ChallengeCategory;
-      const expected = String(q.correct_answer);
-
-      const status = evaluateChallengeAnswer({
-        category: qCat,
-        submittedAnswer: selectedRaw,
-        submittedUnit: submitted?.selectedUnit,
-        correctAnswer: expected,
-        expectedUnit: q.expected_unit ? String(q.expected_unit) : '',
-        numericalTolerance: Number(q.numerical_tolerance ?? 2),
-      });
-
-      statuses.push(status);
-      reviewItems.push({
-        questionId: qId,
-        prompt: String(q.prompt),
-        category: qCat,
-        selectedAnswer:
-          qCat === 'numerical_challenge' && selectedRaw && submitted?.selectedUnit
-            ? `${selectedRaw} ${submitted.selectedUnit}`
-            : selectedRaw || 'Not Answered',
-        correctAnswer:
-          qCat === 'numerical_challenge' && q.expected_unit
-            ? `${expected} ${String(q.expected_unit)}`
-            : expected,
-        answerStatus: status,
-        pointsEarned: getTimedAnswerPoints(
-          status,
-          submitted?.timeSpentSeconds ?? Number(session.timer_seconds),
-          Number(session.timer_seconds),
-          Number(getSystemChallengeSettings(db).baseMaxScore ?? 950),
-          Number(getSystemChallengeSettings(db).finalSecondBonus ?? 50),
-          Number(getSystemChallengeSettings(db).maxScore ?? 1000)
-        ),
-        formulaLatex: q.formula_latex ? String(q.formula_latex) : undefined,
-        explanation: String(q.explanation),
-        stepByStep: JSON.parse(String(q.step_by_step_json || '[]')),
-        timeSpentSeconds: submitted?.timeSpentSeconds ?? 0,
-      });
-    }
-
-    const scoreEval = calculateTimedChallengeScore(
-      statuses,
-      reviewItems.map((item) => item.timeSpentSeconds),
-      Number(session.timer_seconds),
-      Number(getSystemChallengeSettings(db).baseMaxScore ?? 950),
-      Number(getSystemChallengeSettings(db).finalSecondBonus ?? 50),
-      Number(getSystemChallengeSettings(db).maxScore ?? 1000)
-    );
-    const coinEligibleChallenge =
-      Number(session.is_daily) === 1 ||
-      ['physics_quiz', 'equation_challenge', 'numerical_challenge'].includes(String(session.category));
-    const coinsEarned =
-      user.role === 'student' && coinEligibleChallenge
-        ? scoreEval.correctCount * COINS_PER_CORRECT_ANSWER
-        : 0;
-    const todayKey = getKolkataDateKey();
-    let dailyBonusPoints = 0;
-    let dailyChallengeId: number | null = null;
-
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      // Re-verify inside transaction to block concurrent duplicate submissions
-      const lockCheck = db
-        .prepare('SELECT status FROM challenge_sessions WHERE id = ?')
-        .get(sessionId) as { status: string };
-      if (lockCheck.status !== 'in_progress') {
-        db.exec('ROLLBACK');
-        res.status(409).json({ error: 'Challenge already submitted.' });
->>>>>>> 4de4f6f (Updated Physics Arena project)
         return;
       }
 
@@ -1806,27 +1427,8 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
           return { conflict: true as const };
         }
 
-<<<<<<< HEAD
         let dailyBonusPoints = 0;
         let dailyChallengeId: number | null = null;
-=======
-        db.prepare(
-          `UPDATE student_profiles
-           SET total_points = ?, current_streak = ?, longest_streak = ?, last_active_date = ?,
-               total_challenges = ?, total_correct = ?, total_answered = ?, coins = coins + ?
-           WHERE user_id = ?`
-        ).run(
-          newTotalPoints,
-          streakInfo.newStreak,
-          newLongestStreak,
-          todayKey,
-          newChallenges,
-          newCorrect,
-          newAnswered,
-          coinsEarned,
-          user.id
-        );
->>>>>>> 4de4f6f (Updated Physics Arena project)
 
         if (session.is_daily && session.daily_type) {
           const dailyRow = await tx.queryOne<{ id: number; reward_bonus: number }>(
@@ -2000,14 +1602,8 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         unansweredCount: scoreEval.unansweredCount,
         academicMarks: scoreEval.academicMarks,
         maxAcademicMarks: scoreEval.maxAcademicMarks,
-<<<<<<< HEAD
         pointsAwarded: txResult.totalPointsAwarded,
         dailyBonusPoints: txResult.dailyBonusPoints,
-=======
-        pointsAwarded: totalPointsAwarded,
-        coinsEarned,
-        dailyBonusPoints,
->>>>>>> 4de4f6f (Updated Physics Arena project)
         accuracyPct: scoreEval.accuracyPct,
         timeTakenSeconds: validatedTimeTaken,
         newlyUnlockedAchievements: txResult.newlyUnlocked,
@@ -2496,7 +2092,11 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
   );
 
   // ==================== QUESTIONS MANAGEMENT (FACULTY + ADMIN) ====================
-  app.get('/api/questions', requireAuth, requireRole(['admin', 'faculty']), (req: AuthenticatedRequest, res) => {
+  app.get(
+    '/api/questions',
+    requireAuth,
+    requireRole(['admin', 'faculty']),
+    asyncRoute(async (req, res) => {
     const category = req.query.category ? String(req.query.category) : '';
     const academicYearId = req.query.academicYearId ? Number(req.query.academicYearId) : 0;
     const unitId = req.query.unitId ? Number(req.query.unitId) : 0;
@@ -2788,6 +2388,80 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         unitPerformance: unitPerf,
         dailyParticipation: [...dailyParticipation].reverse(),
       });
+    })
+  );
+
+  app.get(
+    '/api/admin/project-sync',
+    requireAuth,
+    requireRole(['admin']),
+    asyncRoute(async (_req, res) => {
+      try {
+        res.json(await loadProjectActivity());
+      } catch (error) {
+        if (!sendProjectSyncError(error, res)) throw error;
+      }
+    })
+  );
+
+  app.post(
+    '/api/admin/project-sync/refresh',
+    requireAuth,
+    requireRole(['admin']),
+    asyncRoute(async (_req, res) => {
+      try {
+        res.json(await loadProjectActivity(true));
+      } catch (error) {
+        if (!sendProjectSyncError(error, res)) throw error;
+      }
+    })
+  );
+
+  app.post(
+    '/api/admin/project-sync/pull',
+    requireAuth,
+    requireRole(['admin']),
+    asyncRoute(async (req, res) => {
+      try {
+        const remote = String((req.body as { remote?: string }).remote ?? '');
+        const result = await pullProjectMain(remote);
+        await writeAuditLog(db, {
+          userId: req.authUser!.id,
+          action: 'PROJECT_SYNC_PULL',
+          entityType: 'git',
+          entityId: remote,
+          details: result.pulled ? `Fast-forwarded main from ${remote}` : `main already up to date with ${remote}`,
+          ipAddress: req.ip,
+        });
+        res.json({ result, ...(await loadProjectActivity(true)) });
+      } catch (error) {
+        if (!sendProjectSyncError(error, res)) throw error;
+      }
+    })
+  );
+
+  app.post(
+    '/api/admin/project-sync/push',
+    requireAuth,
+    requireRole(['admin']),
+    asyncRoute(async (req, res) => {
+      try {
+        const remote = String((req.body as { remote?: string }).remote ?? '');
+        const result = await pushProjectMain(remote);
+        if (result.pushed) {
+          await writeAuditLog(db, {
+            userId: req.authUser!.id,
+            action: 'PROJECT_SYNC_PUSH',
+            entityType: 'git',
+            entityId: remote,
+            details: `Pushed ${result.commits} committed change(s) to ${remote}/main`,
+            ipAddress: req.ip,
+          });
+        }
+        res.json({ result, ...(await loadProjectActivity(true)) });
+      } catch (error) {
+        if (!sendProjectSyncError(error, res)) throw error;
+      }
     })
   );
 
@@ -3804,6 +3478,10 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
         'GET /api/v1/reports/export',
         'GET /api/v1/faculty/overview',
         'GET /api/v1/admin/overview',
+        'GET /api/v1/admin/project-sync',
+        'POST /api/v1/admin/project-sync/refresh',
+        'POST /api/v1/admin/project-sync/pull',
+        'POST /api/v1/admin/project-sync/push',
         'POST /api/v1/admin/students/:id/reset-password',
         'POST /api/v1/admin/units',
         'PUT /api/v1/admin/units/:id',
@@ -3833,7 +3511,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
       const user = req.authUser!;
       const yearFilter = user.role === 'student' && user.academicYearId ? user.academicYearId : null;
 
-<<<<<<< HEAD
       const [years, units, questionsRaw, studyMaterialsRaw] = await Promise.all([
         db.query<Record<string, unknown>>(
           'SELECT id, code, name, description, sort_order FROM academic_years ORDER BY sort_order'
@@ -3914,251 +3591,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
       });
     })
   );
-=======
-    const years = db.prepare('SELECT id, code, name, description, sort_order FROM academic_years ORDER BY sort_order').all() as Array<Record<string, unknown>>;
-    const units = db
-      .prepare(
-        `SELECT id, academic_year_id, unit_number, name, description, syllabus, learning_materials_json
-         FROM physics_units
-         WHERE (? = 'admin' OR is_hidden = 0)
-         ORDER BY academic_year_id, unit_number`
-      )
-      .all(user.role) as Array<Record<string, unknown>>;
-
-    const questionsRaw = yearFilter
-      ? (db
-          .prepare(
-            `SELECT * FROM questions WHERE status = 'published' AND academic_year_id = ? ORDER BY id DESC LIMIT 300`
-          )
-          .all(yearFilter) as Array<Record<string, unknown>>)
-      : (db
-          .prepare(`SELECT * FROM questions WHERE status = 'published' ORDER BY id DESC LIMIT 450`)
-          .all() as Array<Record<string, unknown>>);
-
-    const studyMaterials = yearFilter
-      ? db
-          .prepare(
-            `SELECT id, academic_year_id, unit_id, semester, topic, title, summary, content,
-                    source_filename, file_type
-             FROM study_materials
-             WHERE academic_year_id = ? AND status = 'published'
-             ORDER BY topic, id`
-          )
-          .all(yearFilter)
-          .map((material: Record<string, unknown>) => ({
-            id: Number(material.id),
-            academicYearId: Number(material.academic_year_id),
-            unitId: material.unit_id == null ? null : Number(material.unit_id),
-            semester: material.semester == null ? null : String(material.semester),
-            topic: String(material.topic),
-            title: String(material.title),
-            summary: String(material.summary),
-            content: String(material.content),
-            sourceFilename: String(material.source_filename),
-            fileType: String(material.file_type),
-          }))
-      : [];
-
-    res.json({
-      downloadedAt: new Date().toISOString(),
-      userCode: user.userCode,
-      years: years.map((y) => ({
-        id: Number(y.id),
-        code: String(y.code),
-        name: String(y.name),
-        description: String(y.description),
-        sortOrder: Number(y.sort_order),
-      })),
-      units: units.map((u) => ({
-        id: Number(u.id),
-        academicYearId: Number(u.academic_year_id),
-        unitNumber: Number(u.unit_number),
-        name: String(u.name),
-        description: String(u.description),
-        syllabus: String(u.syllabus),
-        learningMaterials: JSON.parse(String(u.learning_materials_json || '[]')),
-      })),
-      studyMaterials,
-      questions: questionsRaw.map((q) => ({
-        ...mapQuestionForClient(q),
-        academicYearId: Number(q.academic_year_id),
-        unitId: Number(q.unit_id),
-        correctAnswer: String(q.correct_answer),
-        numericalTolerance: Number(q.numerical_tolerance ?? 2),
-        explanation: String(q.explanation),
-        stepByStep: JSON.parse(String(q.step_by_step_json || '[]')),
-        pairsSolution:
-          q.category === 'match_formula'
-            ? (JSON.parse(String(q.correct_answer || '{}')) as Record<string, string>)
-            : undefined,
-      })),
-    });
-  });
-
-  app.post('/api/sync/offline-challenges', requireAuth, (req: AuthenticatedRequest, res) => {
-    const user = req.authUser!;
-    const body = req.body as {
-      platform?: string;
-      submissions?: Array<{
-        clientSubmissionId?: string;
-        academicYearId?: number;
-        unitId?: number | null;
-        category?: ChallengeCategory;
-        difficulty?: string;
-        timerSeconds?: number;
-        timeTakenSeconds?: number;
-        answers?: Array<{
-          questionId: number;
-          selectedAnswer?: string;
-          selectedUnit?: string;
-          timeSpentSeconds?: number;
-        }>;
-      }>;
-    };
-
-    const platform = String(body.platform ?? 'pwa').slice(0, 32);
-    const submissions = Array.isArray(body.submissions) ? body.submissions.slice(0, 25) : [];
-    const synced: Array<{ clientSubmissionId: string; sessionId: number; pointsAwarded: number }> = [];
-    const skippedDuplicates: string[] = [];
-
-    const todayKey = getKolkataDateKey();
-
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      for (const sub of submissions) {
-        const clientSubId = String(sub.clientSubmissionId ?? '').trim().slice(0, 80);
-        if (!clientSubId) continue;
-
-        const existing = db
-          .prepare(`SELECT id FROM challenge_sessions WHERE user_id = ? AND client_submission_id = ?`)
-          .get(user.id, clientSubId) as { id: number } | undefined;
-        if (existing) {
-          skippedDuplicates.push(clientSubId);
-          continue;
-        }
-
-        const answers = Array.isArray(sub.answers) ? sub.answers : [];
-        if (answers.length === 0) continue;
-
-        const questionIds = Array.from(new Set(answers.map((a) => Number(a.questionId)).filter((n) => n > 0)));
-        if (questionIds.length === 0) continue;
-
-        const placeholders = questionIds.map(() => '?').join(',');
-        const qRows = db
-          .prepare(`SELECT * FROM questions WHERE id IN (${placeholders}) AND status = 'published'`)
-          .all(...questionIds) as Array<Record<string, unknown>>;
-        if (qRows.length === 0) continue;
-
-        const qById = new Map<number, Record<string, unknown>>(qRows.map((q) => [Number(q.id), q]));
-        const category = (sub.category ?? String(qRows[0].category)) as ChallengeCategory;
-        const requestedTimer = Number(sub.timerSeconds ?? 15);
-        const timerSec =
-          category === 'numerical_challenge'
-            ? NUMERICAL_CHALLENGE_TIMER_OPTIONS.some((option) => option === requestedTimer)
-              ? requestedTimer
-              : 15
-            : Math.max(10, Math.min(50, Number(sub.timerSeconds ?? 15)));
-        const answerMap = new Map(
-          answers.map((a) => [
-            Number(a.questionId),
-            {
-              selectedAnswer: String(a.selectedAnswer ?? '').trim(),
-              selectedUnit: a.selectedUnit ? String(a.selectedUnit).trim() : undefined,
-              timeSpentSeconds: Math.max(
-                0,
-                Math.min(
-                  category === 'numerical_challenge' ? timerSec : 15,
-                  Number(a.timeSpentSeconds ?? 0)
-                )
-              ),
-            },
-          ])
-        );
-
-        const statuses: Array<'correct' | 'wrong' | 'unanswered'> = [];
-        const gradedRows: Array<{
-          questionId: number;
-          selectedAnswer: string;
-          status: 'correct' | 'wrong' | 'unanswered';
-          pointsEarned: number;
-          timeSpentSeconds: number;
-        }> = [];
-
-        for (const qId of questionIds) {
-          const q = qById.get(qId);
-          if (!q) continue;
-          const submitted = answerMap.get(qId);
-          const selectedRaw = submitted?.selectedAnswer ?? '';
-          const qCat = q.category as ChallengeCategory;
-          const expected = String(q.correct_answer);
-          let status: 'correct' | 'wrong' | 'unanswered' = 'unanswered';
-
-          if (selectedRaw) {
-            if (qCat === 'numerical_challenge') {
-              status = evaluateNumericalAnswer({
-                submittedValue: selectedRaw,
-                submittedUnit: submitted?.selectedUnit,
-                expectedValue: expected,
-                expectedUnit: q.expected_unit ? String(q.expected_unit) : '',
-                tolerancePct: Number(q.numerical_tolerance ?? 2),
-              })
-                ? 'correct'
-                : 'wrong';
-            } else if (qCat === 'match_formula') {
-              let ok = false;
-              try {
-                const subObj = JSON.parse(selectedRaw) as Record<string, string>;
-                const expObj = JSON.parse(expected) as Record<string, string>;
-                const keys = Object.keys(expObj);
-                ok =
-                  keys.length > 0 &&
-                  keys.every((k) => (subObj[k] ?? '').trim().toLowerCase() === expObj[k].trim().toLowerCase());
-              } catch {
-                ok = false;
-              }
-              status = ok ? 'correct' : 'wrong';
-            } else {
-              status = selectedRaw.toLowerCase() === expected.toLowerCase() ? 'correct' : 'wrong';
-            }
-          }
-          statuses.push(status);
-          gradedRows.push({
-            questionId: qId,
-            selectedAnswer:
-              qCat === 'numerical_challenge' && selectedRaw && submitted?.selectedUnit
-                ? `${selectedRaw} ${submitted.selectedUnit}`
-                : selectedRaw || 'Not Answered',
-            status,
-            pointsEarned: getTimedAnswerPoints(
-              status,
-              submitted?.timeSpentSeconds ?? timerSec,
-              timerSec,
-              Number(getSystemChallengeSettings(db).baseMaxScore ?? 950),
-              Number(getSystemChallengeSettings(db).finalSecondBonus ?? 50),
-              Number(getSystemChallengeSettings(db).maxScore ?? 1000)
-            ),
-            timeSpentSeconds: submitted?.timeSpentSeconds ?? timerSec,
-          });
-        }
-
-        const scoreEval = calculateTimedChallengeScore(
-          statuses,
-          gradedRows.map((row) => row.timeSpentSeconds),
-          timerSec,
-          Number(getSystemChallengeSettings(db).baseMaxScore ?? 950),
-          Number(getSystemChallengeSettings(db).finalSecondBonus ?? 50),
-          Number(getSystemChallengeSettings(db).maxScore ?? 1000)
-        );
-        const coinsEarned =
-          user.role === 'student' &&
-          ['physics_quiz', 'equation_challenge', 'numerical_challenge'].includes(category)
-            ? scoreEval.correctCount * COINS_PER_CORRECT_ANSWER
-            : 0;
-        const yearId = Number(sub.academicYearId ?? qRows[0].academic_year_id);
-        const unitId = sub.unitId ? Number(sub.unitId) : null;
-        const difficulty = String(sub.difficulty ?? 'mixed');
-        const timeTaken = Math.max(1, Math.min(gradedRows.length * timerSec + 30, Number(sub.timeTakenSeconds ?? 10)));
->>>>>>> 4de4f6f (Updated Physics Arena project)
 
   app.post(
     '/api/sync/offline-challenges',
@@ -4205,7 +3637,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
             const clientSubId = String(sub.clientSubmissionId ?? '').trim().slice(0, 80);
             if (!clientSubId) continue;
 
-<<<<<<< HEAD
             const existing = await tx.queryOne<{ id: number }>(
               `SELECT id FROM challenge_sessions WHERE user_id = $1 AND client_submission_id = $2`,
               [user.id, clientSubId]
@@ -4214,24 +3645,6 @@ export function registerRoutes(app: Express, db: AppDatabase): void {
               skippedDuplicates.push(clientSubId);
               continue;
             }
-=======
-          db.prepare(
-            `UPDATE student_profiles
-             SET total_points = ?, current_streak = ?, longest_streak = ?, last_active_date = ?,
-                 total_challenges = ?, total_correct = ?, total_answered = ?, coins = coins + ?
-             WHERE user_id = ?`
-          ).run(
-            newTotalPoints,
-            streakInfo.newStreak,
-            newLongestStreak,
-            todayKey,
-            newChallenges,
-            newCorrect,
-            newAnswered,
-            coinsEarned,
-            user.id
-          );
->>>>>>> 4de4f6f (Updated Physics Arena project)
 
             const answers = Array.isArray(sub.answers) ? sub.answers : [];
             if (answers.length === 0) continue;

@@ -35,6 +35,10 @@ All clients (Web, Installable PWA, Mobile, and Desktop) connect to the same cent
 | `GET` | `/api/v1/reports/export` | Bearer | Downloads filtered CSV reports. |
 | `GET` | `/api/v1/faculty/overview` | Faculty/Admin | Question bank, document import logs, student analytics. |
 | `GET` | `/api/v1/admin/overview` | Admin | Full academic, user, question approval, video, announcement, and audit control. |
+| `GET` | `/api/v1/admin/project-sync` | Admin | Local branch/remotes, synchronization status, recent commit/file history, and recent administrator activity. Remote URLs and credentials are never returned. |
+| `POST` | `/api/v1/admin/project-sync/refresh` | Admin | Fetches each configured remote's `main` branch without modifying the working tree and refreshes the project activity summary. |
+| `POST` | `/api/v1/admin/project-sync/pull` | Admin | Fast-forward-only pull from `{ remote }` to local `main`; refuses dirty trees, non-main branches, and diverged history. |
+| `POST` | `/api/v1/admin/project-sync/push` | Admin | Pushes already-committed changes from a clean local `main` to `{ remote }`; force-push is disabled. |
 | `POST` | `/api/v1/admin/units` | Admin | Creates a Physics unit in an academic year. |
 | `PUT` | `/api/v1/admin/units/:id` | Admin | Updates a unit name, academic year, description, syllabus, and materials. |
 | `PATCH` | `/api/v1/admin/units/:id/visibility` | Admin | Hides or restores a unit (`{ isHidden }`). |
@@ -81,3 +85,7 @@ Server enforcement:
 - Answers are always re-graded against published `questions` rows on the server (never trusting client-calculated points).
 - Student dashboards only include published study materials, questions, and videos; newly added videos stay in draft until an administrator publishes them.
 - Unique constraint on `(user_id, client_submission_id)` guarantees retries never award duplicate points.
+
+### Project Git synchronization
+
+The Admin Portal reads commit authors, messages, timestamps, and changed paths from local Git history, and team activity from the existing `audit_logs` table. Synchronization fetches only update remote-tracking refs; pulls require a clean working tree and use `git merge --ff-only`. Diverged branches and uncommitted changes must be handled in VS Code. The portal does not stage files or create commits. Push uses the machine's configured Git credential manager and never returns remote URLs or credentials to clients.

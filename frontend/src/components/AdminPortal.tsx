@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  Activity,
   BarChart3,
   Bot,
   BookOpen,
@@ -13,6 +14,8 @@ import {
   FileText,
   FileUp,
   FunctionSquare,
+  GitBranch,
+  GitCommitHorizontal,
   GraduationCap,
   HelpCircle,
   Layers,
@@ -20,6 +23,7 @@ import {
   Megaphone,
   Moon,
   Plus,
+  RefreshCw,
   Settings,
   Sun,
   Trophy,
@@ -59,6 +63,41 @@ type AdminModuleId =
   | 'faculty'
   | 'announcements'
   | 'settings';
+
+type ProjectSyncState = 'up_to_date' | 'changes_available' | 'sync_required';
+
+interface AdminProjectActivity {
+  branch: string;
+  trackingRemote: string | null;
+  selectedRemote: string | null;
+  state: ProjectSyncState;
+  workingTreeClean: boolean;
+  changedFiles: Array<{ status: string; path: string }>;
+  remotes: Array<{
+    name: string;
+    ahead: number | null;
+    behind: number | null;
+    state: ProjectSyncState;
+    fetchError: string | null;
+  }>;
+  commits: Array<{
+    hash: string;
+    author: string;
+    message: string;
+    committedAt: string;
+    files: string[];
+    modules: string[];
+  }>;
+  activity: Array<{
+    id: number;
+    action: string;
+    description: string;
+    created_at: string;
+    member_name: string | null;
+    user_code: string | null;
+  }>;
+  checkedAt: string;
+}
 
 const SIDEBAR_MODULES: Array<{ id: AdminModuleId; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -104,6 +143,11 @@ export function AdminPortal({
 }: AdminPortalProps) {
   const [activeMod, setActiveMod] = useState<AdminModuleId>('dashboard');
   const [statusNotice, setStatusNotice] = useState('');
+  const [projectActivity, setProjectActivity] = useState<AdminProjectActivity | null>(null);
+  const [projectActivityError, setProjectActivityError] = useState('');
+  const [selectedProjectRemote, setSelectedProjectRemote] = useState('');
+  const [projectSyncBusy, setProjectSyncBusy] = useState(false);
+  const projectSyncBusyRef = useRef(false);
 
   // Overview state
   const [overview, setOverview] = useState<{
@@ -242,6 +286,81 @@ export function AdminPortal({
   useEffect(() => {
     loadModuleData(activeMod);
   }, [activeMod]);
+
+  const loadProjectActivity = useCallback(async (refresh: boolean) => {
+    if (refresh && projectSyncBusyRef.current) return;
+    if (refresh) {
+      projectSyncBusyRef.current = true;
+      setProjectSyncBusy(true);
+    }
+    try {
+      const data = await apiRequest<AdminProjectActivity>(
+        refresh ? '/api/admin/project-sync/refresh' : '/api/admin/project-sync',
+        refresh ? { method: 'POST' } : undefined
+      );
+      setProjectActivity(data);
+      setProjectActivityError('');
+      setSelectedProjectRemote((current) =>
+        data.remotes.some((remote) => remote.name === current)
+          ? current
+          : data.selectedRemote ?? data.remotes[0]?.name ?? ''
+      );
+    } catch (error) {
+      setProjectActivityError(
+        error instanceof Error ? error.message : 'Unable to load project activity.'
+      );
+    } finally {
+      if (refresh) {
+        projectSyncBusyRef.current = false;
+        setProjectSyncBusy(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeMod !== 'dashboard') return;
+    void loadProjectActivity(true);
+    const intervalId = window.setInterval(() => void loadProjectActivity(true), 60_000);
+    return () => window.clearInterval(intervalId);
+  }, [activeMod, loadProjectActivity]);
+
+  const runProjectSyncAction = async (action: 'pull' | 'push') => {
+    if (!selectedProjectRemote || projectSyncBusyRef.current) return;
+    if (
+      action === 'push' &&
+      !window.confirm(
+        `Push committed changes from local main to ${selectedProjectRemote}/main? Uncommitted files will not be pushed.`
+      )
+    ) {
+      return;
+    }
+    projectSyncBusyRef.current = true;
+    setProjectSyncBusy(true);
+    setProjectActivityError('');
+    try {
+      const response = await apiRequest<AdminProjectActivity & {
+        result?: { pulled?: boolean; pushed?: boolean; commits?: number };
+      }>(`/api/admin/project-sync/${action}`, {
+        method: 'POST',
+        body: JSON.stringify({ remote: selectedProjectRemote }),
+      });
+      setProjectActivity(response);
+      if (response.result?.pulled) {
+        setStatusNotice(`Updated local main from ${selectedProjectRemote}/main.`);
+      } else if (response.result?.pushed) {
+        setStatusNotice(`Pushed ${response.result.commits ?? 0} committed change(s) to ${selectedProjectRemote}/main.`);
+      } else {
+        setStatusNotice(`Local main is already synchronized with ${selectedProjectRemote}/main.`);
+      }
+    } catch (error) {
+      setProjectActivityError(
+        error instanceof Error ? error.message : `Unable to ${action} project changes.`
+      );
+    } finally {
+      projectSyncBusyRef.current = false;
+      setProjectSyncBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (activeMod !== 'students') return;
@@ -652,6 +771,204 @@ export function AdminPortal({
               </div>
             </div>
           </div>
+        )}
+
+        {activeMod === 'dashboard' && (
+          <section
+            aria-labelledby="project-activity-heading"
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1528] p-5 space-y-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 id="project-activity-heading" className="font-display text-lg font-bold flex items-center gap-2">
+                  <GitBranch className="w-5 h-5 text-cyan-500" />
+                  Project updates &amp; team activity
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Git history, changed files, administrator activity, and safe synchronization.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadProjectActivity(true)}
+                disabled={projectSyncBusy}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold hover:border-cyan-500 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${projectSyncBusy ? 'animate-spin' : ''}`} />
+                Refresh activity
+              </button>
+            </div>
+
+            {projectActivityError && (
+              <p role="alert" className="rounded-lg border border-rose-400/40 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-200">
+                {projectActivityError}
+              </p>
+            )}
+
+            {projectActivity ? (
+              <>
+                {(() => {
+                  const selectedRemote = projectActivity.remotes.find(
+                    (remote) => remote.name === selectedProjectRemote
+                  );
+                  const selectedState = selectedRemote?.state ?? projectActivity.state;
+                  const stateLabels: Record<ProjectSyncState, string> = {
+                    up_to_date: 'Up to date',
+                    changes_available: 'Changes available',
+                    sync_required: 'Sync required',
+                  };
+                  const stateClasses: Record<ProjectSyncState, string> = {
+                    up_to_date: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+                    changes_available: 'border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300',
+                    sync_required: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+                  };
+                  const canSync =
+                    projectActivity.branch === 'main' &&
+                    projectActivity.workingTreeClean &&
+                    !projectSyncBusy;
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="flex items-center gap-2 text-xs font-semibold">
+                          Remote
+                          <select
+                            value={selectedProjectRemote}
+                            onChange={(event) => setSelectedProjectRemote(event.target.value)}
+                            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
+                          >
+                            {projectActivity.remotes.map((remote) => (
+                              <option key={remote.name} value={remote.name}>{remote.name}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <span className="text-xs text-slate-500">
+                          Branch: <span className="font-mono">{projectActivity.branch || '(detached)'}</span>
+                        </span>
+                        <span className={`rounded-full border px-2.5 py-1 text-xs font-bold ${stateClasses[selectedState]}`}>
+                          {stateLabels[selectedState]}
+                        </span>
+                        {selectedRemote && (
+                          <span className="text-xs text-slate-500">
+                            {selectedRemote.ahead ?? '—'} ahead · {selectedRemote.behind ?? '—'} behind
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void runProjectSyncAction('pull')}
+                          disabled={!canSync || selectedRemote?.behind === null || selectedRemote?.behind === undefined || selectedRemote.behind === 0 || (selectedRemote.ahead ?? 0) > 0}
+                          className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Pull fast-forward
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void runProjectSyncAction('push')}
+                          disabled={!canSync || selectedRemote?.ahead === null || selectedRemote?.ahead === undefined || selectedRemote.ahead === 0 || (selectedRemote.behind ?? 0) > 0}
+                          className="rounded-lg border border-cyan-600 px-3 py-2 text-xs font-bold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Push commits
+                        </button>
+                      </div>
+
+                      {projectActivity.branch !== 'main' && (
+                        <p className="text-xs text-amber-700 dark:text-amber-200">
+                          Switch to the main branch in VS Code before syncing.
+                        </p>
+                      )}
+                      {!projectActivity.workingTreeClean && (
+                        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+                          <p className="text-xs font-bold text-amber-700 dark:text-amber-200">
+                            Local edits are preserved. Commit or stash them in VS Code before syncing.
+                          </p>
+                          <ul className="mt-2 space-y-1 text-xs font-mono text-slate-600 dark:text-slate-300">
+                            {projectActivity.changedFiles.map((file) => (
+                              <li key={`${file.status}:${file.path}`}>
+                                <span className="mr-2 text-amber-600">{file.status}</span>{file.path}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {projectActivity.remotes.some((remote) => remote.fetchError) && (
+                        <ul className="space-y-1 text-xs text-rose-700 dark:text-rose-200">
+                          {projectActivity.remotes.filter((remote) => remote.fetchError).map((remote) => (
+                            <li key={remote.name}>{remote.name}: {remote.fetchError}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  );
+                })()}
+
+                <div className="grid gap-5 xl:grid-cols-2">
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-bold flex items-center gap-2">
+                      <GitCommitHorizontal className="h-4 w-4 text-violet-500" />
+                      Recent project commits
+                    </h3>
+                    <div className="max-h-80 space-y-2 overflow-y-auto">
+                      {projectActivity.commits.length === 0 ? (
+                        <p className="text-xs text-slate-500">No Git commits are available.</p>
+                      ) : projectActivity.commits.map((commit) => (
+                        <article key={commit.hash} className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+                          <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs">
+                            <span className="font-semibold">{commit.author}</span>
+                            <time className="text-slate-500" dateTime={commit.committedAt}>
+                              {new Date(commit.committedAt).toLocaleString()}
+                            </time>
+                          </div>
+                          <p className="mt-1 text-sm font-medium">{commit.message}</p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {commit.hash} · {commit.modules.join(', ') || 'project root'}
+                          </p>
+                          {commit.files.length > 0 && (
+                            <p className="mt-1 break-all text-xs text-slate-500">
+                              Files: {commit.files.join(', ')}
+                            </p>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-bold flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-emerald-500" />
+                      Recent administrator activity
+                    </h3>
+                    <div className="max-h-80 space-y-2 overflow-y-auto">
+                      {projectActivity.activity.length === 0 ? (
+                        <p className="text-xs text-slate-500">No recorded administrator activity yet.</p>
+                      ) : projectActivity.activity.map((item) => (
+                        <article key={item.id} className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+                          <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs">
+                            <span className="font-semibold">
+                              {item.member_name || item.user_code || 'System'}
+                              {item.user_code ? ` · ${item.user_code}` : ''}
+                            </span>
+                            <time className="text-slate-500" dateTime={item.created_at}>
+                              {new Date(item.created_at).toLocaleString()}
+                            </time>
+                          </div>
+                          <p className="mt-1 text-xs font-bold">{item.action.replaceAll('_', ' ')}</p>
+                          <p className="mt-1 text-xs text-slate-500">{item.description}</p>
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <p className="text-right text-[11px] text-slate-500">
+                  Last checked {new Date(projectActivity.checkedAt).toLocaleString()} · refreshes every minute while this dashboard is open.
+                </p>
+                <p className="text-xs text-slate-500">
+                  Local edits are not staged or committed by the portal. Commit them in VS Code Source Control before pushing.
+                  Pull is fast-forward-only; divergent history must be resolved manually in VS Code. Git credentials stay in the local credential manager.
+                </p>
+              </>
+            ) : !projectActivityError ? (
+              <p role="status" className="text-xs text-slate-500">Loading project and team activity…</p>
+            ) : null}
+          </section>
         )}
 
         {/* 2. Student Management */}

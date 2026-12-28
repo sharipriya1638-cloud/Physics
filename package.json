@@ -12,7 +12,7 @@
     "lint": "tsc --noEmit",
     "db:export-sqlite": "tsx backend/scripts/export-sqlite-to-supabase.ts",
     "db:push-supabase": "tsx backend/scripts/push-to-supabase.ts",
-    "test": "tsx --test frontend/src/shared/physicsRules.test.ts backend/server/aiRoutes.test.ts backend/server/aiService.test.ts backend/server/firstAdminSetup.test.ts backend/server/seed.test.ts backend/server/studyMaterialRoutes.test.ts"
+    "test": "tsx --test frontend/src/shared/physicsRules.test.ts backend/server/aiRoutes.test.ts backend/server/aiService.test.ts backend/server/firstAdminSetup.test.ts backend/server/projectSync.test.ts backend/server/projectSyncRoutes.test.ts backend/server/seed.test.ts backend/server/studyMaterialRoutes.test.ts"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
