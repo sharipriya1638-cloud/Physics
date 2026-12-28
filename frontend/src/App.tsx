@@ -27,13 +27,18 @@ import {
   type OfflineChallengeOutboxItem,
   type OfflineLearningPack,
 } from './shared/offlineSync';
-import { evaluateChallengeAnswer, getTimedAnswerPoints } from './shared/physicsRules';
+import {
+  CHALLENGE_CATEGORY_LABELS,
+  evaluateChallengeAnswer,
+  getTimedAnswerPoints,
+} from './shared/physicsRules';
 import type {
   AcademicYear,
   AuthUser,
   ChallengeAnswerFeedback,
   ChallengeCategory,
   ChallengeConfig,
+  ChallengeMode,
   ChallengeResultSummary,
   ChallengeSessionStartResponse,
   PhysicsUnit,
@@ -80,11 +85,25 @@ export default function App() {
   const [dashboardData, setDashboardData] = useState<StudentDashboardData | null>(null);
   const [dashboardError, setDashboardError] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<ChallengeCategory>('physics_quiz');
+  const [selectedCategoryTitle, setSelectedCategoryTitle] = useState(
+    CHALLENGE_CATEGORY_LABELS.physics_quiz
+  );
+  const [selectedChallengeMode, setSelectedChallengeMode] = useState<ChallengeMode>();
 
   const [activeSession, setActiveSession] = useState<ChallengeSessionStartResponse | null>(null);
   const [challengeResult, setChallengeResult] = useState<ChallengeResultSummary | null>(null);
   const [challengeBusy, setChallengeBusy] = useState(false);
   const [challengeError, setChallengeError] = useState('');
+
+  const selectChallengeCategory = (category: ChallengeCategory, title?: string) => {
+    setSelectedCategory(category);
+    setSelectedCategoryTitle(title ?? CHALLENGE_CATEGORY_LABELS[category]);
+    setSelectedChallengeMode(title === 'Formula Challenge' ? 'formula' : undefined);
+    setChallengeError('');
+    setActiveSession(null);
+    setChallengeResult(null);
+    setSection('configure');
+  };
 
   const isOnline = useOnlineStatus();
   const [offlinePack, setOfflinePack] = useState<OfflineLearningPack | null>(null);
@@ -311,6 +330,26 @@ export default function App() {
     );
   };
 
+  const handlePurchaseNumericalHint = async (questionId: number) => {
+    if (!activeSession) throw new Error('Challenge session is no longer active.');
+    if (activeSession.isOffline || !isOnline) {
+      throw new Error('Connect to the internet to spend coins on a Numerical Challenge hint.');
+    }
+
+    const purchase = await apiRequest<{ coinsBalance: number; alreadyPurchased: boolean }>(
+      `/api/challenges/${activeSession.sessionId}/hint`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ questionId }),
+      }
+    );
+    setDashboardData((previous) =>
+      previous
+        ? { ...previous, profile: { ...previous.profile, coins: purchase.coinsBalance } }
+        : previous
+    );
+  };
+
   const handleSubmitChallenge = async (
     answers: Array<{
       questionId: number;
@@ -395,6 +434,7 @@ export default function App() {
       <TopNav
         user={user}
         activeSection={section}
+        selectedCategoryTitle={selectedCategoryTitle}
         isDailyEquationActive={section === 'dashboard' && activeSession?.dailyType === 'equation'}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -405,13 +445,7 @@ export default function App() {
           setSection(next);
         }}
         onStartDaily={startDailyChallenge}
-        onSelectCategory={(category) => {
-          setSelectedCategory(category);
-          setChallengeError('');
-          setActiveSession(null);
-          setChallengeResult(null);
-          setSection('configure');
-        }}
+        onSelectCategory={(category) => selectChallengeCategory(category)}
         onSignOut={handleSignOut}
       />
 
@@ -422,6 +456,11 @@ export default function App() {
         {activeSession ? (
           <ChallengeArena
             session={activeSession}
+            challengeMode={
+              selectedChallengeMode ??
+              (selectedCategoryTitle === 'Formula Challenge' ? 'formula' : undefined)
+            }
+            onPurchaseNumericalHint={handlePurchaseNumericalHint}
             submitting={challengeBusy}
             onCheckAnswer={handlePreviewChallengeAnswer}
             onSubmit={handleSubmitChallenge}
@@ -447,11 +486,7 @@ export default function App() {
               units={units}
               theme={theme}
               onToggleTheme={toggleTheme}
-              onSelectCategory={(cat) => {
-                setSelectedCategory(cat);
-                setChallengeError('');
-                setSection('configure');
-              }}
+              onSelectCategory={selectChallengeCategory}
               onStartDaily={startDailyChallenge}
               onNavigate={setSection}
               offlinePack={offlinePack}
@@ -467,6 +502,7 @@ export default function App() {
         ) : section === 'configure' ? (
           <ChallengeConfigurator
             initialCategory={selectedCategory}
+            challengeMode={selectedChallengeMode}
             defaultYearId={user.academicYearId ?? years[0]?.id ?? 1}
             years={years}
             units={units}
@@ -487,10 +523,7 @@ export default function App() {
           dashboardData ? <AchievementsView achievements={dashboardData.achievements} /> : dashboardDataFallback
         ) : section === 'simulations' ? (
           <PhysicsSimulations
-            onLaunchRelatedChallenge={(cat) => {
-              setSelectedCategory(cat);
-              setSection('configure');
-            }}
+            onLaunchRelatedChallenge={(cat) => selectChallengeCategory(cat)}
           />
         ) : section === 'leaderboards' ? (
           <LeaderboardView years={years} units={units} />

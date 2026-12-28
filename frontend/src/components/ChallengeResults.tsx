@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Award, CheckCircle2, MinusCircle, RotateCcw, XCircle } from 'lucide-react';
+import { Award, CheckCircle2, Coins, MinusCircle, RotateCcw, XCircle } from 'lucide-react';
 import { ChallengeVictoryAnimation, GameSoundToggle, playGameSound } from './GameEffects';
 import { MathText } from './MathText';
 import {
@@ -92,12 +92,12 @@ export function ChallengeResults({
             role="status"
             className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs sm:text-sm text-amber-700 dark:text-amber-300"
           >
-            Offline Result · Pending Sync — Saved locally and queued for synchronization. Your official points and leaderboard rank will update automatically once connectivity returns.
+            Offline Result · Pending Sync — Saved locally and queued for synchronization. Your official points, coin rewards, and leaderboard rank will update automatically once connectivity returns.
           </div>
         )}
 
         {/* Academic Marks vs Gamification Points separated cleanly */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className={`grid grid-cols-2 gap-4 ${result.coinsEarned === undefined ? 'sm:grid-cols-4' : 'sm:grid-cols-5'}`}>
           <div className="arena-stat-card p-4 rounded-xl">
             <div className="text-xs text-slate-500 dark:text-slate-400">Academic Marks</div>
             <div className="font-mono text-2xl font-bold tabular-nums mt-1">
@@ -115,6 +115,17 @@ export function ChallengeResults({
               </div>
             )}
           </div>
+          {result.coinsEarned !== undefined && (
+            <div className="arena-stat-card p-4 rounded-xl">
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                <Coins className="h-3.5 w-3.5 text-yellow-400" />
+                Coins Earned
+              </div>
+              <div className="font-mono text-2xl font-bold tabular-nums text-yellow-500 dark:text-yellow-300 mt-1">
+                +{result.coinsEarned}
+              </div>
+            </div>
+          )}
           <div className="arena-stat-card p-4 rounded-xl">
             <div className="text-xs text-slate-500 dark:text-slate-400">Accuracy</div>
             <div className="font-mono text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">

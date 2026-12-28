@@ -65,6 +65,7 @@ export function buildOfflineChallengeSession(
   let pool = pack.questions.filter(
     (q) =>
       q.category === config.category &&
+      (config.challengeMode !== 'formula' || q.subtype?.startsWith('Formula Challenge')) &&
       q.academicYearId === config.academicYearId &&
       (config.unitId === 'all' || q.unitId === config.unitId)
   );
@@ -78,7 +79,11 @@ export function buildOfflineChallengeSession(
 
   // Fallback across academic years for the selected category if unit/year pool is smaller
   if (pool.length === 0) {
-    pool = pack.questions.filter((q) => q.category === config.category);
+    pool = pack.questions.filter(
+      (q) =>
+        q.category === config.category &&
+        (config.challengeMode !== 'formula' || q.subtype?.startsWith('Formula Challenge'))
+    );
   }
 
   const selected = shuffleArray(pool).slice(0, config.questionCount);
@@ -92,6 +97,7 @@ export function buildOfflineChallengeSession(
   return {
     sessionId: -Date.now(),
     category: config.category,
+    challengeMode: config.challengeMode,
     academicYearName: yearName,
     unitName,
     difficulty: config.difficulty,

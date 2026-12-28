@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock3,
+  Coins,
   Flame,
   FunctionSquare,
   Gamepad2,
@@ -33,7 +34,7 @@ interface StudentDashboardProps {
   units: PhysicsUnit[];
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
-  onSelectCategory: (category: ChallengeCategory) => void;
+  onSelectCategory: (category: ChallengeCategory, title?: string) => void;
   onStartDaily: (dailyType: 'question' | 'equation' | 'numerical' | 'five_quiz') => void;
   onNavigate: (section: AppSection) => void;
   offlinePack?: OfflineLearningPack | null;
@@ -92,6 +93,13 @@ export function StudentDashboard({
     { label: 'Accuracy', value: `${data.profile.accuracyPct}%`, icon: Target, accent: 'text-emerald-400', glow: 'green' },
     { label: 'Current rank', value: `#${data.profile.leaderboardRank}`, icon: Trophy, accent: 'text-amber-300', glow: 'amber' },
     { label: 'Activity streak', value: `${data.profile.currentStreak} days`, icon: Flame, accent: 'text-orange-300', glow: 'amber' },
+    {
+      label: 'Coins',
+      value: Number.isFinite(data.profile.coins) ? data.profile.coins.toLocaleString() : '—',
+      icon: Coins,
+      accent: 'text-yellow-300',
+      glow: 'amber',
+    },
   ];
 
   return (
@@ -180,7 +188,10 @@ export function StudentDashboard({
                     if (arena.title === 'Daily Challenge' && data.daily.items[0]) {
                       onStartDaily(data.daily.items[0].dailyType);
                     } else {
-                      onSelectCategory(arena.category);
+                      onSelectCategory(
+                        arena.category,
+                        arena.title === 'Formula Challenge' ? arena.title : undefined
+                      );
                     }
                   }}
                   className={`arena-card group min-h-36 rounded-[20px] border bg-gradient-to-br ${accentClass} to-[#171421] p-5 text-left transition duration-300 hover:-translate-y-1`}
